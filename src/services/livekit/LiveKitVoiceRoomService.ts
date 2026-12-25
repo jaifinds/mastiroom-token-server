@@ -1,0 +1,287 @@
+import { ENV_CONFIG } from '@/config';
+import { sanitizeRoomCode } from '@/security';
+import type { VoiceRoomService, VoiceStateListener } from '@/services/interfaces';
+import type { MicPermissionState, VoiceRoomState } from '@/types';
+import type { LiveKitClientDriver, LiveKitFetchFn, LiveKitTokenResponse } from './livekitTypes';
+
+/**
+ * Production-ready LiveKit audio-only VoiceRoomService adapter.
+ *
+ * SECURITY INVARIANT:
+ * - Never embeds or reads LIVEKIT_API_SECRET on the client.
+ * - Fetches short-lived HS256 audio-only room tokens from `EXPO_PUBLIC_LIVEKIT_TOKEN_ENDPOINT`.
+ * - Connects to `wss://spyvoice-fstrv9j1.livekit.cloud` (EU Frankfurt, Opus + Audio RED).
+ * - Falls back gracefully to `fallback` (MockVoiceRoomService) when unlinked in Expo Go / Jest
+ *   or when the token endpoint is unreachable/unconfigured.
+ */
+export class LiveKitVoiceRoomService implements VoiceRoomService {
+  private readonly driver: LiveKitClientDriver | null;
+  private readonly fallback: VoiceRoomService;
+  private readonly tokenEndpoint: string;
+  private readonly serverUrl: string;
+  private readonly fetchFn: LiveKitFetchFn | null;
+  private readonly getAuthToken: (() => Promise<string | null>) | null;
+  private readonly strictProduction: boolean;
+
+  private state: VoiceRoomState = {
+    connectionState: 'disconnected',
+    micPermission: 'undetermined',
+    isMicEnabled: false,
+    isSpeakerEnabled: true,
+    speakingPlayerIds: [],
+    audioLevel: 0,
+    errorMessage: null,
+  };
+  private listeners = new Set<VoiceStateListener>();
+  private usingFallback = false;
+
+  constructor(options: {
+    driver: LiveKitClientDriver | null;
+    fallback: VoiceRoomService;
+    tokenEndpoint?: string;
+    serverUrl?: string;
+    fetchFn?: LiveKitFetchFn;
+    getAuthToken?: () => Promise<string | null>;
+    strictProduction?: boolean;
+  }) {
+    this.driver = options.driver;
+    this.fallback = options.fallback;
+    this.tokenEndpoint = (options.tokenEndpoint ?? ENV_CONFIG.livekit.tokenEndpoint).trim();
+    this.serverUrl = (options.serverUrl ?? ENV_CONFIG.livekit.url).trim();
+    this.fetchFn = options.fetchFn ?? (typeof fetch === 'function' ? (fetch as LiveKitFetchFn) : null);
+    this.getAuthToken = options.getAuthToken ?? null;
+    this.strictProduction = Boolean(options.strictProduction);
+  }
+
+  private emit(): void {
+    const snap = this.getState();
+    for (const listener of this.listeners) {
+      listener(snap);
+    }
+  }
+
+  private async fetchRoomToken(roomCode: string, localPlayerId: string): Promise<LiveKitTokenResponse> {
+    if (!this.tokenEndpoint || !this.fetchFn) {
+      throw new Error('LiveKit token endpoint is not configured.');
+    }
+
+    const sanitizedRoom = sanitizeRoomCode(roomCode);
+    if (!sanitizedRoom.ok) {
+      throw new Error(sanitizedRoom.reason ?? 'Invalid room code.');
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.getAuthToken) {
+      const idToken = await this.getAuthToken();
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
+    }
+
+    const res = await this.fetchFn(this.tokenEndpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        roomName: sanitizedRoom.value,
+        participantIdentity: localPlayerId,
+        participantName: localPlayerId,
+        canPublish: true,
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Token server responded with HTTP ${res.status}.`);
+    }
+
+    const payload = (await res.json()) as Partial<LiveKitTokenResponse>;
+    if (!payload.token || typeof payload.token !== 'string') {
+      throw new Error('Token server returned an invalid token payload.');
+    }
+
+    return {
+      token: payload.token,
+      serverUrl: typeof payload.serverUrl === 'string' ? payload.serverUrl : this.serverUrl,
+    };
+  }
+
+  getState(): VoiceRoomState {
+    if (this.usingFallback) {
+      return this.fallback.getState();
+    }
+    return {
+      ...this.state,
+      speakingPlayerIds: [...this.state.speakingPlayerIds],
+    };
+  }
+
+  subscribe(listener: VoiceStateListener): () => void {
+    this.listeners.add(listener);
+    const unsubFallback = this.fallback.subscribe((fbState) => {
+      if (this.usingFallback) {
+        listener(fbState);
+      }
+    });
+    if (!this.usingFallback) {
+      listener(this.getState());
+    }
+    return () => {
+      this.listeners.delete(listener);
+      unsubFallback();
+    };
+  }
+
+  async requestMicrophonePermission(): Promise<MicPermissionState> {
+    if (!this.driver) {
+      return this.fallback.requestMicrophonePermission();
+    }
+    const permission = await this.driver.requestMicrophonePermission();
+    this.state = { ...this.state, micPermission: permission };
+    this.emit();
+    return permission;
+  }
+
+  async connect(
+    roomId: string,
+    localPlayerId: string,
+    participantIds: string[],
+  ): Promise<VoiceRoomState> {
+    if (!this.driver || !this.tokenEndpoint) {
+      if (this.strictProduction) {
+        this.usingFallback = false;
+        this.state = {
+          ...this.state,
+          connectionState: 'error',
+          isMicEnabled: false,
+          audioLevel: 0,
+          errorMessage: !this.tokenEndpoint
+            ? 'Live voice requires EXPO_PUBLIC_LIVEKIT_TOKEN_ENDPOINT to be configured.'
+            : 'LiveKit native driver is unavailable in this build.',
+        };
+        this.emit();
+        return this.getState();
+      }
+      this.usingFallback = true;
+      return this.fallback.connect(roomId, localPlayerId, participantIds);
+    }
+
+    this.usingFallback = false;
+    this.state = { ...this.state, connectionState: 'connecting', errorMessage: null };
+    this.emit();
+
+    try {
+      const permission = await this.requestMicrophonePermission();
+      const { token, serverUrl } = await this.fetchRoomToken(roomId, localPlayerId);
+
+      await this.driver.connectAudioRoom({
+        serverUrl,
+        token,
+        audioOnly: true,
+        enableOpusRed: true,
+        onActiveSpeakersChanged: (speakerIds) => {
+          this.state = { ...this.state, speakingPlayerIds: speakerIds };
+          this.emit();
+        },
+        onAudioLevelChanged: (level) => {
+          this.state = { ...this.state, audioLevel: Math.max(0, Math.min(1, level)) };
+          this.emit();
+        },
+        onDisconnected: () => {
+          this.state = {
+            ...this.state,
+            connectionState: 'disconnected',
+            isMicEnabled: false,
+            speakingPlayerIds: [],
+            audioLevel: 0,
+          };
+          this.emit();
+        },
+      });
+
+      const micReady = permission === 'granted';
+      await this.driver.setMicrophoneEnabled(micReady);
+      await this.driver.setSpeakerOutputEnabled(true);
+
+      this.state = {
+        ...this.state,
+        connectionState: 'connected',
+        micPermission: permission,
+        isMicEnabled: micReady,
+        isSpeakerEnabled: true,
+        audioLevel: 0,
+        errorMessage: micReady ? null : 'Microphone denied — listening only.',
+      };
+      this.emit();
+      return this.getState();
+    } catch (err) {
+      if (this.strictProduction) {
+        this.usingFallback = false;
+        this.state = {
+          ...this.state,
+          connectionState: 'error',
+          isMicEnabled: false,
+          audioLevel: 0,
+          errorMessage:
+            err instanceof Error
+              ? err.message
+              : 'Unable to connect to live voice server.',
+        };
+        this.emit();
+        return this.getState();
+      }
+      // Safe fallback to offline simulation so gameplay never hard-crashes in Expo Go / bad Wi-Fi
+      this.usingFallback = true;
+      const fbState = await this.fallback.connect(roomId, localPlayerId, participantIds);
+      return fbState;
+    }
+  }
+
+  async disconnect(): Promise<void> {
+    if (this.usingFallback) {
+      await this.fallback.disconnect();
+      return;
+    }
+    if (this.driver) {
+      await this.driver.disconnect().catch(() => undefined);
+    }
+    this.state = {
+      ...this.state,
+      connectionState: 'disconnected',
+      isMicEnabled: false,
+      speakingPlayerIds: [],
+      errorMessage: null,
+    };
+    this.emit();
+  }
+
+  async setMicEnabled(enabled: boolean): Promise<VoiceRoomState> {
+    if (this.usingFallback || !this.driver) {
+      return this.fallback.setMicEnabled(enabled);
+    }
+    await this.driver.setMicrophoneEnabled(enabled);
+    this.state = { ...this.state, isMicEnabled: enabled };
+    this.emit();
+    return this.getState();
+  }
+
+  async setSpeakerEnabled(enabled: boolean): Promise<VoiceRoomState> {
+    if (this.usingFallback || !this.driver) {
+      return this.fallback.setSpeakerEnabled(enabled);
+    }
+    await this.driver.setSpeakerOutputEnabled(enabled);
+    this.state = {
+      ...this.state,
+      isSpeakerEnabled: enabled,
+      speakingPlayerIds: enabled ? this.state.speakingPlayerIds : [],
+    };
+    this.emit();
+    return this.getState();
+  }
+
+  setSimulatedPermission(state: MicPermissionState): void {
+    this.fallback.setSimulatedPermission(state);
+  }
+
+  setActiveRoundPhase(isDiscussionActive: boolean): void {
+    this.fallback.setActiveRoundPhase(isDiscussionActive);
+  }
+}

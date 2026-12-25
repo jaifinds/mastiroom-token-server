@@ -1,0 +1,62 @@
+{
+  "expo": {
+    "name": "MastiRoom",
+    "slug": "spyvoice",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/app_logo.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "backgroundColor": "#F0F6FF",
+    "android": {
+      "package": "com.spyvoice.app",
+      "versionCode": 1,
+      "googleServicesFile": "./google-services.json",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/app_logo.png",
+        "backgroundColor": "#C4B5FD"
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.INTERNET"
+      ]
+    },
+    "ios": {
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "MastiRoom uses your microphone so you can play live voice social deduction rounds with other players."
+      }
+    },
+    "plugins": [
+      "@react-native-google-signin/google-signin",
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-3756046847365600~3822282086",
+          "iosAppId": "ca-app-pub-3940256099942544~1458002511"
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 24,
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
+            "buildToolsVersion": "36.0.0",
+            "kotlinVersion": "2.1.20"
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "firebaseProjectId": "hackathon-2026-dec",
+      "supportEmail": "jaidwivediofficial@gmail.com",
+      "androidTargetSdkVersion": 36,
+      "eas": {
+        "projectId": "0e3ca23e-9750-47ec-ac06-affc3a6b106f"
+      }
+    }
+  }
+}

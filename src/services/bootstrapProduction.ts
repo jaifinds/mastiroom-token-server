@@ -1,0 +1,479 @@
+import { PermissionsAndroid, Platform } from 'react-native';
+import type * as AsyncStorageMod from '@react-native-async-storage/async-storage';
+import type * as GoogleSignInMod from '@react-native-google-signin/google-signin';
+import type * as FirebaseAppMod from 'firebase/app';
+import type * as FirebaseAuthMod from 'firebase/auth';
+import type * as FirebaseFirestoreMod from 'firebase/firestore';
+import type * as LiveKitRNMod from '@livekit/react-native';
+import type * as LiveKitClientMod from 'livekit-client';
+import type * as AdMobMod from 'react-native-google-mobile-ads';
+import { ENV_CONFIG, validateProductionEnv } from '@/config';
+import type { AdMobClientDriver } from '@/services/ads';
+import type { FirebaseClientBundle, FirebaseAuthUser } from '@/services/firebase';
+import type { LiveKitClientDriver } from '@/services/livekit';
+import { registerProductionDrivers } from '@/services/ServiceContainer';
+import type { AdConsentState, MicPermissionState } from '@/types';
+
+let bootstrapped = false;
+let productionActive = false;
+
+function mapFirebaseUser(user: FirebaseAuthMod.User | null): FirebaseAuthUser | null {
+  if (!user) return null;
+  return {
+    uid: user.uid,
+    isAnonymous: user.isAnonymous,
+    email: user.email,
+    phoneNumber: user.phoneNumber,
+    displayName: user.displayName,
+  };
+}
+
+function buildFirebaseBundle(): FirebaseClientBundle {
+  // Static require() strings so Metro bundles them cleanly in production EAS builds
+  // without breaking Jest/Expo Go when EXPO_PUBLIC_USE_MOCK_SERVICES=true.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fbApp = require('firebase/app') as typeof FirebaseAppMod;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fbAuth = require('firebase/auth') as typeof FirebaseAuthMod;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fbStore = require('firebase/firestore') as typeof FirebaseFirestoreMod;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const asyncStorageMod = require('@react-native-async-storage/async-storage') as {
+    default?: typeof AsyncStorageMod;
+  };
+  const asyncStorage = asyncStorageMod.default ?? asyncStorageMod;
+
+  const isAndroid = Platform.OS === 'android';
+  const apiKey = isAndroid
+    ? ENV_CONFIG.firebase.androidApiKey || ENV_CONFIG.firebase.apiKey
+    : ENV_CONFIG.firebase.apiKey || ENV_CONFIG.firebase.androidApiKey;
+  const appId = isAndroid
+    ? ENV_CONFIG.firebase.androidAppId || ENV_CONFIG.firebase.appId
+    : ENV_CONFIG.firebase.appId || ENV_CONFIG.firebase.androidAppId;
+
+  const app =
+    fbApp.getApps().length > 0
+      ? fbApp.getApp()
+      : fbApp.initializeApp({
+          apiKey,
+          authDomain: ENV_CONFIG.firebase.authDomain,
+          projectId: ENV_CONFIG.firebase.projectId,
+          storageBucket: ENV_CONFIG.firebase.storageBucket,
+          messagingSenderId: ENV_CONFIG.firebase.messagingSenderId,
+          appId,
+          measurementId: ENV_CONFIG.firebase.measurementId || undefined,
+        });
+
+  // Persist Firebase Auth sessions across app restarts using AsyncStorage on React Native.
+  let auth: FirebaseAuthMod.Auth;
+  try {
+    const rnAuth = fbAuth as typeof FirebaseAuthMod & {
+      getReactNativePersistence?: (storage: unknown) => FirebaseAuthMod.Persistence;
+    };
+    auth =
+      typeof rnAuth.getReactNativePersistence === 'function'
+        ? fbAuth.initializeAuth(app, {
+            persistence: rnAuth.getReactNativePersistence(asyncStorage),
+          })
+        : fbAuth.getAuth(app);
+  } catch {
+    auth = fbAuth.getAuth(app);
+  }
+  const db = fbStore.getFirestore(app);
+
+  const splitSegments = (path: string): [string, ...string[]] => {
+    const parts = path.split('/').filter(Boolean);
+    if (parts.length === 0) {
+      throw new Error(`Invalid Firestore path: "${path}"`);
+    }
+    return parts as [string, ...string[]];
+  };
+
+  return {
+    auth: {
+      getCurrentUser: () => mapFirebaseUser(auth.currentUser),
+      onAuthStateChanged: (listener) =>
+        fbAuth.onAuthStateChanged(auth, (u) => listener(mapFirebaseUser(u))),
+      signInAnonymously: async () => {
+        const cred = await fbAuth.signInAnonymously(auth);
+        return mapFirebaseUser(cred.user)!;
+      },
+      signInWithGoogleIdToken: async (idToken: string) => {
+        const credential = fbAuth.GoogleAuthProvider.credential(idToken);
+        const cred = await fbAuth.signInWithCredential(auth, credential);
+        return mapFirebaseUser(cred.user)!;
+      },
+      getIdToken: async (forceRefresh?: boolean) => {
+        if (!auth.currentUser) return null;
+        return auth.currentUser.getIdToken(forceRefresh);
+      },
+      deleteCurrentUser: async () => {
+        if (!auth.currentUser) return;
+        await fbAuth.deleteUser(auth.currentUser);
+      },
+      signOut: async () => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { GoogleSignin } = require('@react-native-google-signin/google-signin') as typeof GoogleSignInMod;
+          await GoogleSignin.signOut().catch(() => undefined);
+        } catch {
+          // Native Google Sign-In may not be linked in non-Google environments
+        }
+        await fbAuth.signOut(auth);
+      },
+    },
+    firestore: {
+      getDoc: async <T extends Record<string, unknown>>(path: string): Promise<T | null> => {
+        const ref = fbStore.doc(db, ...splitSegments(path));
+        const snap = await fbStore.getDoc(ref);
+        return snap.exists() ? (snap.data() as T) : null;
+      },
+      setDoc: async (path: string, data: Record<string, unknown>, merge = false) => {
+        const ref = fbStore.doc(db, ...splitSegments(path));
+        if (merge) {
+          await fbStore.setDoc(ref, data, { merge: true });
+        } else {
+          await fbStore.setDoc(ref, data);
+        }
+      },
+      deleteDoc: async (path: string) => {
+        const ref = fbStore.doc(db, ...splitSegments(path));
+        await fbStore.deleteDoc(ref);
+      },
+      queryCollection: async <T extends Record<string, unknown>>(
+        collectionPath: string,
+        filters?: Array<{ field: string; op: '==' | '!='; value: unknown }>,
+      ) => {
+        const colRef = fbStore.collection(db, ...splitSegments(collectionPath));
+        const constraints = (filters ?? []).map((f) => fbStore.where(f.field, f.op, f.value));
+        const q = constraints.length > 0 ? fbStore.query(colRef, ...constraints) : fbStore.query(colRef);
+        const snapshot = await fbStore.getDocs(q);
+        return snapshot.docs.map((d) => ({ id: d.id, data: d.data() as T }));
+      },
+      onDocSnapshot: <T extends Record<string, unknown>>(
+        path: string,
+        callback: (data: T | null) => void,
+      ) => {
+        const ref = fbStore.doc(db, ...splitSegments(path));
+        return fbStore.onSnapshot(
+          ref,
+          (snap) => {
+            callback(snap.exists() ? (snap.data() as T) : null);
+          },
+          () => {
+            callback(null);
+          },
+        );
+      },
+    },
+  };
+}
+
+function buildLiveKitDriver(): LiveKitClientDriver {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const lkRN = require('@livekit/react-native') as typeof LiveKitRNMod;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const lk = require('livekit-client') as typeof LiveKitClientMod;
+
+  lkRN.registerGlobals();
+
+  let activeRoom: LiveKitClientMod.Room | null = null;
+  let audioPollTimer: ReturnType<typeof setInterval> | null = null;
+
+  const stopAudioPolling = () => {
+    if (audioPollTimer) {
+      clearInterval(audioPollTimer);
+      audioPollTimer = null;
+    }
+  };
+
+  return {
+    requestMicrophonePermission: async (): Promise<MicPermissionState> => {
+      if (Platform.OS !== 'android') {
+        return 'granted';
+      }
+      const res = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, {
+        title: 'Microphone Permission',
+        message: 'MastiRoom uses your microphone for live turn-by-turn voice games.',
+        buttonPositive: 'Allow',
+        buttonNegative: 'Deny',
+      });
+      if (res === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
+      if (res === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) return 'blocked';
+      return 'denied';
+    },
+    connectAudioRoom: async (options) => {
+      stopAudioPolling();
+      if (activeRoom) {
+        await activeRoom.disconnect().catch(() => undefined);
+        activeRoom = null;
+      }
+
+      await lkRN.AudioSession.startAudioSession().catch(() => undefined);
+
+      const room = new lk.Room({
+        adaptiveStream: true,
+        dynacast: true,
+        publishDefaults: {
+          red: options.enableOpusRed,
+          audioPreset: lk.AudioPresets.speech,
+        },
+      });
+
+      room.on(lk.RoomEvent.ActiveSpeakersChanged, (speakers) => {
+        options.onActiveSpeakersChanged(speakers.map((s) => s.identity));
+      });
+
+      room.on(lk.RoomEvent.Disconnected, () => {
+        stopAudioPolling();
+        options.onAudioLevelChanged?.(0);
+        options.onDisconnected();
+      });
+
+      await room.connect(options.serverUrl, options.token, {
+        autoSubscribe: true,
+      });
+      activeRoom = room;
+
+      if (options.onAudioLevelChanged) {
+        audioPollTimer = setInterval(() => {
+          if (!activeRoom) return;
+          let peak = activeRoom.localParticipant.audioLevel ?? 0;
+          activeRoom.remoteParticipants.forEach((participant) => {
+            if (participant.audioLevel > peak) {
+              peak = participant.audioLevel;
+            }
+          });
+          options.onAudioLevelChanged?.(Math.max(0, Math.min(1, peak)));
+        }, 120);
+      }
+    },
+    setMicrophoneEnabled: async (enabled: boolean) => {
+      if (!activeRoom) return;
+      await activeRoom.localParticipant.setMicrophoneEnabled(enabled);
+    },
+    setSpeakerOutputEnabled: async (enabled: boolean) => {
+      if (!activeRoom) return;
+      activeRoom.remoteParticipants.forEach((participant) => {
+        participant.audioTrackPublications.forEach((pub) => {
+          if (pub.track && 'setVolume' in pub.track && typeof pub.track.setVolume === 'function') {
+            pub.track.setVolume(enabled ? 1 : 0);
+          }
+        });
+      });
+    },
+    disconnect: async () => {
+      stopAudioPolling();
+      if (activeRoom) {
+        await activeRoom.disconnect().catch(() => undefined);
+        activeRoom = null;
+      }
+      await lkRN.AudioSession.stopAudioSession().catch(() => undefined);
+    },
+  };
+}
+
+function buildAdMobDriver(): AdMobClientDriver {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const admob = require('react-native-google-mobile-ads') as typeof AdMobMod;
+  let initialized = false;
+
+  const ensureInitialized = async () => {
+    if (initialized) return;
+    await admob.default().initialize();
+    initialized = true;
+  };
+
+  return {
+    requestUmpConsent: async (): Promise<AdConsentState> => {
+      await ensureInitialized();
+      const info = await admob.AdsConsent.gatherConsent();
+      const choices = await admob.AdsConsent.getUserChoices().catch(() => null);
+      const obtained =
+        info.status === admob.AdsConsentStatus.OBTAINED ||
+        info.status === admob.AdsConsentStatus.NOT_REQUIRED;
+      const canPersonalize =
+        info.status === admob.AdsConsentStatus.NOT_REQUIRED ||
+        Boolean(choices?.selectPersonalisedAds ?? info.canRequestAds);
+
+      return {
+        status: obtained
+          ? info.status === admob.AdsConsentStatus.NOT_REQUIRED
+            ? 'not_required'
+            : 'obtained'
+          : 'declined',
+        canRequestPersonalizedAds: canPersonalize,
+      };
+    },
+    showRewarded: async ({ adUnitId, nonPersonalizedOnly }) => {
+      await ensureInitialized();
+      return new Promise((resolve) => {
+        const rewarded = admob.RewardedAd.createForAdRequest(adUnitId, {
+          requestNonPersonalizedAdsOnly: nonPersonalizedOnly,
+        });
+
+        let settled = false;
+        let earnedReward = false;
+        const rewardId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        const unsubs: Array<() => void> = [];
+
+        const finish = (result: {
+          status: 'rewarded' | 'dismissed' | 'no_ad' | 'error';
+          rewardId?: string;
+        }) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          for (const unsub of unsubs) {
+            unsub();
+          }
+          resolve(result);
+        };
+
+        const timeoutId = setTimeout(() => {
+          finish({ status: 'no_ad' });
+        }, 15_000);
+
+        unsubs.push(
+          rewarded.addAdEventListener(admob.RewardedAdEventType.LOADED, () => {
+            clearTimeout(timeoutId);
+            rewarded.show().catch(() => finish({ status: 'no_ad' }));
+          }),
+        );
+        unsubs.push(
+          rewarded.addAdEventListener(admob.RewardedAdEventType.EARNED_REWARD, () => {
+            earnedReward = true;
+          }),
+        );
+        unsubs.push(
+          rewarded.addAdEventListener(admob.AdEventType.CLOSED, () => {
+            finish(earnedReward ? { status: 'rewarded', rewardId } : { status: 'dismissed' });
+          }),
+        );
+        unsubs.push(
+          rewarded.addAdEventListener(admob.AdEventType.ERROR, () => {
+            finish({ status: 'no_ad' });
+          }),
+        );
+
+        rewarded.load();
+      });
+    },
+    showInterstitial: async ({ adUnitId, nonPersonalizedOnly }) => {
+      await ensureInitialized();
+      return new Promise((resolve) => {
+        const interstitial = admob.InterstitialAd.createForAdRequest(adUnitId, {
+          requestNonPersonalizedAdsOnly: nonPersonalizedOnly,
+        });
+        let settled = false;
+        const unsubs: Array<() => void> = [];
+
+        const finish = (status: 'shown' | 'skipped' | 'error') => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          for (const unsub of unsubs) {
+            unsub();
+          }
+          resolve(status);
+        };
+
+        const timeoutId = setTimeout(() => finish('skipped'), 10_000);
+
+        unsubs.push(
+          interstitial.addAdEventListener(admob.AdEventType.LOADED, () => {
+            clearTimeout(timeoutId);
+            interstitial.show().catch(() => finish('error'));
+          }),
+        );
+        unsubs.push(
+          interstitial.addAdEventListener(admob.AdEventType.CLOSED, () => finish('shown')),
+        );
+        unsubs.push(
+          interstitial.addAdEventListener(admob.AdEventType.ERROR, () => finish('error')),
+        );
+
+        interstitial.load();
+      });
+    },
+  };
+}
+
+function buildGoogleIdTokenProvider(): (() => Promise<string>) | undefined {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { GoogleSignin } = require('@react-native-google-signin/google-signin') as typeof GoogleSignInMod;
+    return async () => {
+      const webClientId = ENV_CONFIG.firebase.googleWebClientId;
+      if (!webClientId) {
+        throw new Error(
+          'Google Sign-In requires EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID (Firebase Web Client ID, client_type: 3) plus Android SHA-1 in Firebase Console.',
+        );
+      }
+      GoogleSignin.configure({ webClientId });
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      const response = await GoogleSignin.signIn();
+      if (response.type !== 'success' || !response.data.idToken) {
+        throw new Error('Google Sign-In was cancelled or did not return an ID token.');
+      }
+      return response.data.idToken;
+    };
+  } catch (err) {
+    console.warn('[MastiRoom] Native Google Sign-In module unavailable:', err);
+    return undefined;
+  }
+}
+
+/**
+ * Registers real Firebase, Native Google Sign-In, LiveKit, and AdMob drivers when
+ * `EXPO_PUBLIC_USE_MOCK_SERVICES=false` (production EAS APK/AAB builds).
+ * Safe no-op in Jest tests and when mock mode is explicitly enabled.
+ */
+export function bootstrapProductionDrivers(): boolean {
+  if (bootstrapped) return productionActive;
+  bootstrapped = true;
+
+  if (ENV_CONFIG.useMockServices || process.env.NODE_ENV === 'test') {
+    productionActive = false;
+    return false;
+  }
+
+  const envCheck = validateProductionEnv(ENV_CONFIG);
+  if (!envCheck.ok) {
+    console.warn(
+      `[MastiRoom] Missing required production env vars: ${envCheck.missing.join(', ')}`,
+    );
+  }
+
+  let firebase: FirebaseClientBundle | undefined;
+  let livekit: LiveKitClientDriver | undefined;
+  let admob: AdMobClientDriver | undefined;
+
+  try {
+    firebase = buildFirebaseBundle();
+  } catch (err) {
+    console.warn('[MastiRoom] Firebase driver init error:', err);
+  }
+
+  const googleIdTokenProvider = buildGoogleIdTokenProvider();
+
+  try {
+    livekit = buildLiveKitDriver();
+  } catch (err) {
+    console.warn('[MastiRoom] LiveKit driver init error:', err);
+  }
+
+  try {
+    admob = buildAdMobDriver();
+  } catch (err) {
+    console.warn('[MastiRoom] AdMob driver init error:', err);
+  }
+
+  registerProductionDrivers({ firebase, googleIdTokenProvider, livekit, admob });
+  productionActive = true;
+  return true;
+}
+
+export function isProductionModeActive(): boolean {
+  return productionActive;
+}

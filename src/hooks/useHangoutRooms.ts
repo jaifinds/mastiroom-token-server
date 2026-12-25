@@ -1,0 +1,221 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { computeAgeFromDob } from '@/domain';
+import { services } from '@/services/ServiceContainer';
+import type {
+  CreateHangoutRoomInput,
+  HangoutTopic,
+  HangoutVoiceRoom,
+  PlayerProfile,
+  VoiceRoomState,
+} from '@/types';
+
+export function useHangoutRooms(
+  player: PlayerProfile | null,
+  equippedAvatarId: string,
+  equippedBadgeId: string,
+) {
+  const [rooms, setRooms] = useState<HangoutVoiceRoom[]>([]);
+  const [activeRoom, setActiveRoom] = useState<HangoutVoiceRoom | null>(null);
+  const [voice, setVoice] = useState<VoiceRoomState>(() => services.voice.getState());
+  const [isBusy, setIsBusy] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const mountedRef = useRef(true);
+  const activeRoomIdRef = useRef<string | null>(null);
+  const unsubRoomRef = useRef<(() => void) | null>(null);
+
+  const buildParticipant = useCallback((): CreateHangoutRoomInput['host'] | null => {
+    if (!player) return null;
+    return {
+      id: player.id,
+      playerTag: player.playerTag,
+      displayName: player.displayName,
+      avatarId: equippedAvatarId,
+      dpUri: player.dpUri,
+      badgeId: equippedBadgeId,
+      rank: player.rank,
+      level: player.level,
+      age: computeAgeFromDob(player.dob),
+      gender: player.gender === 'custom' ? player.customGender : player.gender,
+    };
+  }, [equippedAvatarId, equippedBadgeId, player]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const unsubList = services.hangout.subscribeRooms((nextRooms) => {
+      if (mountedRef.current) setRooms(nextRooms);
+    });
+    const unsubVoice = services.voice.subscribe((nextVoice) => {
+      if (!mountedRef.current) return;
+      setVoice(nextVoice);
+      if (activeRoomIdRef.current) {
+        services.hangout.setSpeakingParticipants(
+          activeRoomIdRef.current,
+          nextVoice.speakingPlayerIds,
+        );
+      }
+    });
+    return () => {
+      mountedRef.current = false;
+      unsubList();
+      unsubVoice();
+      unsubRoomRef.current?.();
+    };
+  }, []);
+
+  const attachRoom = useCallback(
+    async (room: HangoutVoiceRoom, localPlayerId: string) => {
+      unsubRoomRef.current?.();
+      activeRoomIdRef.current = room.roomId;
+      setActiveRoom(room);
+      unsubRoomRef.current = services.hangout.subscribeRoom(room.roomId, (next) => {
+        if (mountedRef.current) {
+          setActiveRoom(next);
+        }
+      });
+      await services.voice.connect(
+        room.roomId,
+        localPlayerId,
+        room.participants.map((p) => p.id),
+      );
+      services.voice.setActiveRoundPhase(true);
+    },
+    [],
+  );
+
+  const createRoom = useCallback(
+    async (title: string, topic: HangoutTopic): Promise<{ ok: boolean; error?: string }> => {
+      const host = buildParticipant();
+      if (!host) return { ok: false, error: 'Sign in first.' };
+      setIsBusy(true);
+      setErrorMessage(null);
+      try {
+        const res = await services.hangout.createRoom({ title, topic, maxSeats: 8, host });
+        if (!res.ok) {
+          setErrorMessage(res.error);
+          return { ok: false, error: res.error };
+        }
+        await attachRoom(res.room, host.id);
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to create voice room.';
+        setErrorMessage(msg);
+        return { ok: false, error: msg };
+      } finally {
+        if (mountedRef.current) setIsBusy(false);
+      }
+    },
+    [attachRoom, buildParticipant],
+  );
+
+  const joinRoom = useCallback(
+    async (roomId: string): Promise<{ ok: boolean; error?: string }> => {
+      const host = buildParticipant();
+      if (!host) return { ok: false, error: 'Sign in first.' };
+      setIsBusy(true);
+      setErrorMessage(null);
+      try {
+        const res = await services.hangout.joinRoom(roomId, host);
+        if (!res.ok) {
+          setErrorMessage(res.error);
+          return { ok: false, error: res.error };
+        }
+        await attachRoom(res.room, host.id);
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to join voice room.';
+        setErrorMessage(msg);
+        return { ok: false, error: msg };
+      } finally {
+        if (mountedRef.current) setIsBusy(false);
+      }
+    },
+    [attachRoom, buildParticipant],
+  );
+
+  const quickJoin = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    const host = buildParticipant();
+    if (!host) return { ok: false, error: 'Sign in first.' };
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const res = await services.hangout.quickJoin(host);
+      if (!res.ok) {
+        setErrorMessage(res.error);
+        return { ok: false, error: res.error };
+      }
+      await attachRoom(res.room, host.id);
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to quick join.';
+      setErrorMessage(msg);
+      return { ok: false, error: msg };
+    } finally {
+      if (mountedRef.current) setIsBusy(false);
+    }
+  }, [attachRoom, buildParticipant]);
+
+  const leaveRoom = useCallback(async () => {
+    const roomId = activeRoomIdRef.current;
+    unsubRoomRef.current?.();
+    unsubRoomRef.current = null;
+    activeRoomIdRef.current = null;
+    setActiveRoom(null);
+    setErrorMessage(null);
+    if (roomId && player) {
+      await services.hangout.leaveRoom(roomId, player.id).catch(() => undefined);
+    }
+    await services.voice.disconnect().catch(() => undefined);
+  }, [player]);
+
+  const toggleMic = useCallback(async () => {
+    const next = await services.voice.setMicEnabled(!voice.isMicEnabled);
+    if (activeRoomIdRef.current && player) {
+      await services.hangout
+        .setParticipantMuted(activeRoomIdRef.current, player.id, !next.isMicEnabled)
+        .catch(() => undefined);
+    }
+  }, [player, voice.isMicEnabled]);
+
+  const toggleSpeaker = useCallback(async () => {
+    await services.voice.setSpeakerEnabled(!voice.isSpeakerEnabled);
+  }, [voice.isSpeakerEnabled]);
+
+  const sendMessage = useCallback(
+    async (rawText: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!activeRoomIdRef.current || !player) {
+        return { ok: false, error: 'Join a voice room first.' };
+      }
+      const res = await services.hangout.sendMessage(
+        activeRoomIdRef.current,
+        player.id,
+        player.displayName,
+        rawText,
+      );
+      if (!res.ok) {
+        setErrorMessage(res.error);
+        return { ok: false, error: res.error };
+      }
+      return { ok: true };
+    },
+    [player],
+  );
+
+  const clearError = useCallback(() => setErrorMessage(null), []);
+
+  return {
+    rooms,
+    activeRoom,
+    voice,
+    isBusy,
+    errorMessage,
+    clearError,
+    createRoom,
+    joinRoom,
+    quickJoin,
+    leaveRoom,
+    toggleMic,
+    toggleSpeaker,
+    sendMessage,
+  };
+}

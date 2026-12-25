@@ -1,0 +1,180 @@
+/**
+ * Centralized environment & service configuration for SpyVoice.
+ *
+ * SECURITY INVARIANTS:
+ * - Only EXPO_PUBLIC_* non-secret configuration is read on the client.
+ * - LIVEKIT_API_SECRET is NEVER read, referenced, or bundled in client code.
+ *   Token minting belongs strictly in server/livekit-token.ts.
+ * - When __DEV__ is true, AdMob ALWAYS falls back to official Google TEST unit IDs
+ *   so local testing never causes invalid-traffic policy strikes.
+ */
+
+export const OFFICIAL_GOOGLE_TEST_AD_UNITS = {
+  banner: 'ca-app-pub-3940256099942544/6300978111',
+  interstitial: 'ca-app-pub-3940256099942544/1033173712',
+  rewarded: 'ca-app-pub-3940256099942544/5224354917',
+} as const;
+
+export const PRODUCTION_ADMOB_DEFAULTS = {
+  androidAppId: 'ca-app-pub-3756046847365600~3822282086',
+  bannerUnitId: 'ca-app-pub-3756046847365600/4512547223',
+  rewardedUnitId: 'ca-app-pub-3756046847365600/3926544661',
+} as const;
+
+export interface SpyVoiceEnvConfig {
+  useMockServices: boolean;
+  supportEmail: string;
+  adminUid: string;
+  firebase: {
+    apiKey: string;
+    androidApiKey: string;
+    authDomain: string;
+    projectId: string;
+    storageBucket: string;
+    messagingSenderId: string;
+    appId: string;
+    androidAppId: string;
+    measurementId: string;
+    googleWebClientId: string;
+  };
+  livekit: {
+    url: string;
+    region: string;
+    projectId: string;
+    tokenEndpoint: string;
+  };
+  admob: {
+    androidAppId: string;
+    bannerUnitId: string;
+    interstitialUnitId: string;
+    rewardedUnitId: string;
+    isTestMode: boolean;
+  };
+}
+
+function cleanEnv(value: string | undefined, fallback = ''): string {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : fallback;
+}
+
+export function isDevRuntime(): boolean {
+  if (typeof __DEV__ !== 'undefined') {
+    return Boolean(__DEV__);
+  }
+  return process.env.NODE_ENV !== 'production';
+}
+
+export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
+  const devMode = forceDev ?? isDevRuntime();
+
+  // Static process.env.EXPO_PUBLIC_* accesses allow Expo/Metro to inline values at build time.
+  const prodBanner = cleanEnv(
+    process.env.EXPO_PUBLIC_ADMOB_BANNER_UNIT_ID,
+    PRODUCTION_ADMOB_DEFAULTS.bannerUnitId,
+  );
+  const prodRewarded = cleanEnv(
+    process.env.EXPO_PUBLIC_ADMOB_REWARDED_UNIT_ID,
+    PRODUCTION_ADMOB_DEFAULTS.rewardedUnitId,
+  );
+  const prodInterstitial = cleanEnv(
+    process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_UNIT_ID,
+    OFFICIAL_GOOGLE_TEST_AD_UNITS.interstitial,
+  );
+
+  const bannerUnitId = devMode ? OFFICIAL_GOOGLE_TEST_AD_UNITS.banner : prodBanner;
+  const rewardedUnitId = devMode ? OFFICIAL_GOOGLE_TEST_AD_UNITS.rewarded : prodRewarded;
+  const interstitialUnitId = devMode
+    ? OFFICIAL_GOOGLE_TEST_AD_UNITS.interstitial
+    : prodInterstitial;
+
+  return {
+    useMockServices:
+      cleanEnv(process.env.EXPO_PUBLIC_USE_MOCK_SERVICES, 'true').toLowerCase() !== 'false',
+    supportEmail: cleanEnv(
+      process.env.EXPO_PUBLIC_SUPPORT_EMAIL,
+      'jaidwivediofficial@gmail.com',
+    ),
+    adminUid: cleanEnv(
+      process.env.EXPO_PUBLIC_ADMIN_UID,
+      'REPLACE_WITH_YOUR_FIREBASE_UID',
+    ),
+    firebase: {
+      apiKey: cleanEnv(process.env.EXPO_PUBLIC_FIREBASE_API_KEY),
+      androidApiKey: cleanEnv(process.env.EXPO_PUBLIC_FIREBASE_ANDROID_API_KEY),
+      authDomain: cleanEnv(
+        process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
+        'hackathon-2026-dec.firebaseapp.com',
+      ),
+      projectId: cleanEnv(
+        process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
+        'hackathon-2026-dec',
+      ),
+      storageBucket: cleanEnv(
+        process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET,
+        'hackathon-2026-dec.firebasestorage.app',
+      ),
+      messagingSenderId: cleanEnv(
+        process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+        '537948170023',
+      ),
+      appId: cleanEnv(process.env.EXPO_PUBLIC_FIREBASE_APP_ID),
+      androidAppId: cleanEnv(
+        process.env.EXPO_PUBLIC_FIREBASE_ANDROID_APP_ID,
+        '1:537948170023:android:2559dcbfd71dee445a6b02',
+      ),
+      measurementId: cleanEnv(process.env.EXPO_PUBLIC_FIREBASE_MEASUREMENT_ID, 'G-SNZRR5W6K8'),
+      googleWebClientId: cleanEnv(process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID),
+    },
+    livekit: {
+      url: cleanEnv(
+        process.env.EXPO_PUBLIC_LIVEKIT_URL,
+        'wss://spyvoice-fstrv9j1.livekit.cloud',
+      ),
+      region: cleanEnv(process.env.EXPO_PUBLIC_LIVEKIT_REGION, 'eu-central-1'),
+      projectId: cleanEnv(process.env.EXPO_PUBLIC_LIVEKIT_PROJECT_ID, 'p_67rps8dczbw'),
+      tokenEndpoint: cleanEnv(process.env.EXPO_PUBLIC_LIVEKIT_TOKEN_ENDPOINT),
+    },
+    admob: {
+      androidAppId: cleanEnv(
+        process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID,
+        PRODUCTION_ADMOB_DEFAULTS.androidAppId,
+      ),
+      bannerUnitId,
+      interstitialUnitId,
+      rewardedUnitId,
+      isTestMode:
+        devMode ||
+        bannerUnitId === OFFICIAL_GOOGLE_TEST_AD_UNITS.banner ||
+        rewardedUnitId === OFFICIAL_GOOGLE_TEST_AD_UNITS.rewarded,
+    },
+  };
+}
+
+export const ENV_CONFIG: SpyVoiceEnvConfig = resolveEnvConfig();
+
+export interface ProductionEnvValidationResult {
+  ok: boolean;
+  missing: string[];
+}
+
+/**
+ * Validates the required client environment variables when
+ * `EXPO_PUBLIC_USE_MOCK_SERVICES=false` (preview/production builds).
+ */
+export function validateProductionEnv(
+  config: SpyVoiceEnvConfig = ENV_CONFIG,
+): ProductionEnvValidationResult {
+  const missing: string[] = [];
+  if (!config.firebase.androidAppId.trim()) {
+    missing.push('EXPO_PUBLIC_FIREBASE_ANDROID_APP_ID');
+  }
+  if (!config.firebase.androidApiKey.trim()) {
+    missing.push('EXPO_PUBLIC_FIREBASE_ANDROID_API_KEY');
+  }
+  if (!config.firebase.googleWebClientId.trim()) {
+    missing.push('EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID');
+  }
+  if (!config.livekit.tokenEndpoint.trim()) {
+    missing.push('EXPO_PUBLIC_LIVEKIT_TOKEN_ENDPOINT');
+  }
+  return { ok: missing.length === 0, missing };
+}

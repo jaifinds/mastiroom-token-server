@@ -1,0 +1,24 @@
+import type {
+  AdConsentState,
+  AdUnitConfig,
+  InterstitialAdResult,
+  RewardedAdResult,
+} from '@/types';
+
+export type RewardedAdOutcomeHint = 'rewarded' | 'dismissed' | 'no_ad';
+
+/**
+ * Advertising contract (Mock + official Google AdMob test unit IDs in __DEV__).
+ * Includes UMP consent status hook before loading personalized ads.
+ */
+export interface AdvertisingService {
+  getAdUnitConfig(): AdUnitConfig;
+  getConsentState(): AdConsentState;
+  requestConsentIfRequired(): Promise<AdConsentState>;
+  showRewardedAd(
+    expectedCoins: number,
+    options?: { onRewardedEarned?: (rewardId: string, coins: number) => void },
+  ): Promise<RewardedAdResult>;
+  showPostMatchInterstitial(): Promise<InterstitialAdResult>;
+  setSimulatedNextOutcome?(outcome: RewardedAdOutcomeHint): void;
+}

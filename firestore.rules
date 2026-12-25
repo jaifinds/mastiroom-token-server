@@ -1,0 +1,135 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Replace with your real Firebase Authentication UID before deploying
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.uid == 'REPLACE_WITH_YOUR_FIREBASE_UID';
+    }
+
+    // --- Public player profile (NO exact DOB, email, phone, or auth tokens!) ---
+    match /public_profiles/{uid} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(uid)
+        && !('dob' in request.resource.data)
+        && !('email' in request.resource.data)
+        && !('phone' in request.resource.data)
+        && !('authToken' in request.resource.data)
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 2
+        && request.resource.data.displayName.size() <= 16;
+      allow delete: if isOwner(uid);
+    }
+
+    // --- Private user document (exact DOB, email, phone, wallet metadata) ---
+    match /users_private/{uid} {
+      allow read, write, delete: if isOwner(uid);
+    }
+
+    // --- User friends list (owner-only) ---
+    match /users_private/{uid}/friends/{friendId} {
+      allow read, write, delete: if isOwner(uid);
+    }
+
+    // --- Submitted custom word pairs: everyone signed in can submit to pending_review ---
+    match /submitted_words/{submissionId} {
+      allow create: if isSignedIn()
+        && request.resource.data.status == 'pending_review'
+        && request.resource.data.submittedBy == request.auth.uid
+        && request.resource.data.villagerWord is string
+        && request.resource.data.villagerWord.size() >= 2
+        && request.resource.data.villagerWord.size() <= 30
+        && request.resource.data.spyWord is string
+        && request.resource.data.spyWord.size() >= 2
+        && request.resource.data.spyWord.size() <= 30;
+      allow read: if isAdmin() || (isSignedIn() && resource.data.submittedBy == request.auth.uid);
+      // Only ADMIN_UID can approve/reject pending submissions
+      allow update, delete: if isAdmin();
+    }
+
+    // --- Live approved word bank (read by signed-in players, written ONLY by ADMIN_UID) ---
+    match /live_words/{wordId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // --- Game Voice Rooms (public projection — NEVER store secret words or spyPlayerId here!) ---
+    match /rooms/{roomId} {
+      function isTurnChangeValid() {
+        return !(resource.data.phase == 'DISCUSSION')
+          || !(resource.data.turnState is map)
+          || !(request.resource.data.turnState is map)
+          || request.resource.data.turnState.activeSpeakerPlayerId == resource.data.turnState.activeSpeakerPlayerId
+          || request.auth.uid == resource.data.turnState.activeSpeakerPlayerId
+          || request.time.toMillis() >= resource.data.turnState.turnDeadlineMs;
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.ownerPlayerId == request.auth.uid
+        && !('spyPlayerId' in request.resource.data)
+        && !('civilianWord' in request.resource.data)
+        && !('spyWord' in request.resource.data);
+      // Strict speaker ownership: during DISCUSSION, only the active speaker can advance
+      // the turn before turnDeadlineMs expires.
+      allow update: if isSignedIn()
+        && !('spyPlayerId' in request.resource.data)
+        && !('civilianWord' in request.resource.data)
+        && !('spyWord' in request.resource.data)
+        && isTurnChangeValid();
+      allow delete: if isSignedIn() && resource.data.ownerPlayerId == request.auth.uid;
+
+      // Room quick chat (max 120 chars, authenticated sender)
+      match /messages/{msgId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 120;
+        allow update, delete: if false;
+      }
+    }
+
+    // --- Non-Game Hangout Voice Rooms (audio seats + chat, zero spy/word/vote state) ---
+    match /hangout_rooms/{roomId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 2
+        && request.resource.data.title.size() <= 40
+        && !('spyPlayerId' in request.resource.data)
+        && !('civilianWord' in request.resource.data)
+        && !('spyWord' in request.resource.data);
+      allow update: if isSignedIn()
+        && !('spyPlayerId' in request.resource.data)
+        && !('civilianWord' in request.resource.data)
+        && !('spyWord' in request.resource.data);
+      allow delete: if isSignedIn() && resource.data.hostId == request.auth.uid;
+
+      match /messages/{msgId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 120;
+        allow update, delete: if false;
+      }
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

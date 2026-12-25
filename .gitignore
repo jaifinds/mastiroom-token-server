@@ -1,0 +1,22 @@
+# Dependencies & Expo build artifacts
+node_modules/
+.expo/
+dist/
+web-build/
+android/
+ios/
+*.tsbuildinfo
+
+# Secrets & local Firebase credentials (NEVER commit)
+.env
+.env.local
+.env.*.local
+server/.env
+google-services.json
+GoogleService-Info.plist
+
+# Logs & OS files
+npm-debug.log*
+yarn-error.log*
+.DS_Store
+Thumbs.db
