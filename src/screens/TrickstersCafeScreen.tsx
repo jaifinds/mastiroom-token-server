@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
+  BackHandler,
   Modal,
   Pressable,
   ScrollView,
@@ -14,6 +16,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { BannerAdSlot } from '@/components/ui';
 import { TrickstersCardView } from '@/components/tricksters/TrickstersCardView';
+import { TrickstersDynamiteCard } from '@/components/tricksters/TrickstersDynamiteCard';
+import { TrickstersLeaveModal } from '@/components/tricksters/TrickstersLeaveModal';
 import { TrickstersRulesModal } from '@/components/tricksters/TrickstersRulesModal';
 import { TrickstersSettingsDrawer } from '@/components/tricksters/TrickstersSettingsDrawer';
 import { TrickstersShopDrawer } from '@/components/tricksters/TrickstersShopDrawer';
@@ -51,11 +55,46 @@ export function TrickstersCafeScreen({
   const [rulesVisible, setRulesVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [shopVisible, setShopVisible] = useState(false);
+  const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
   const [partyModalVisible, setPartyModalVisible] = useState(false);
   const [partyCodeInput, setPartyCodeInput] = useState('');
   const [bulletInput, setBulletInput] = useState('');
   const [secondsLeft, setSecondsLeft] = useState<number>(TRICKSTERS_CONSTANTS.turnDurationSeconds);
+  const shakeAnim = useRef(new Animated.Value(0)).current;
+  const flashAnim = useRef(new Animated.Value(0)).current;
+  const lastExplodedStampRef = useRef<number | null>(null);
   const adConfig = services.ads.getAdUnitConfig();
+
+  // Trigger explosion screen shake & flash once per lethal fuse cut
+  useEffect(() => {
+    const exploded = tc.room?.fuseState?.exploded;
+    const stamp = tc.room?.updatedAt ?? null;
+    if (!exploded || !stamp || lastExplodedStampRef.current === stamp) return;
+    lastExplodedStampRef.current = stamp;
+    Animated.parallel([
+      Animated.sequence([
+        Animated.timing(shakeAnim, { toValue: 12, duration: 55, useNativeDriver: true }),
+        Animated.timing(shakeAnim, { toValue: -12, duration: 55, useNativeDriver: true }),
+        Animated.timing(shakeAnim, { toValue: 8, duration: 50, useNativeDriver: true }),
+        Animated.timing(shakeAnim, { toValue: -8, duration: 50, useNativeDriver: true }),
+        Animated.timing(shakeAnim, { toValue: 0, duration: 50, useNativeDriver: true }),
+      ]),
+      Animated.sequence([
+        Animated.timing(flashAnim, { toValue: 0.62, duration: 90, useNativeDriver: true }),
+        Animated.timing(flashAnim, { toValue: 0, duration: 420, useNativeDriver: true }),
+      ]),
+    ]).start();
+  }, [flashAnim, shakeAnim, tc.room?.fuseState?.exploded, tc.room?.updatedAt]);
+
+  // Intercept Android hardware Back while seated at a table -> "Are you sure to leave?"
+  useEffect(() => {
+    if (!tc.room) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setLeaveConfirmVisible(true);
+      return true;
+    });
+    return () => sub.remove();
+  }, [tc.room]);
 
   useEffect(() => {
     const deadline = tc.room?.turnDeadlineMs;
@@ -89,10 +128,15 @@ export function TrickstersCafeScreen({
 
   const handleLeaveAction = () => {
     if (tc.room) {
-      void tc.leaveTable();
+      setLeaveConfirmVisible(true);
     } else {
       onExitToHome();
     }
+  };
+
+  const confirmLeaveNow = () => {
+    setLeaveConfirmVisible(false);
+    void tc.leaveTable();
   };
 
   const renderTopBar = (titleText: string) => (
@@ -256,8 +300,53 @@ export function TrickstersCafeScreen({
             </Pressable>
           ) : null}
 
-          {/* Warm Round Wooden Tavern Table */}
-          <LinearGradient colors={['#6E472B', '#5C3A21', '#3E2616']} style={styles.roundTable}>
+          {tc.lastSfxLabel && tc.prefs.sfxVolume > 0 ? (
+            <View style={styles.sfxPill}>
+              <Ionicons name="volume-high-outline" size={13} color="#FDE68A" />
+              <Text style={styles.sfxText}>{tc.lastSfxLabel}</Text>
+            </View>
+          ) : null}
+
+          {/* Penalty Prompt Banner (matching screenshot 1) */}
+          {(r.phase === 'REVEAL' || r.phase === 'PENALTY_FUSE') && r.revealResult ? (
+            <View style={styles.penaltyBanner}>
+              <Ionicons name="warning" size={16} color="#FEF08A" />
+              <Text style={styles.penaltyBannerText}>
+                {r.revealResult.penalizedPlayerName}:{' '}
+                {r.revealResult.questionSucceeded
+                  ? 'Bluff caught, accept penalty!'
+                  : 'Question failed, accept penalty!'}
+              </Text>
+              <Text style={styles.penaltyLifePill}>
+                {Math.max(
+                  0,
+                  3 - (r.players.find((p) => p.id === r.revealResult!.penalizedPlayerId)?.fusesCut ?? 0),
+                )}
+                /3
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Spectator Mode Banner (matching screenshot 3) */}
+          {!isMatchmaking && (mySeat?.isEliminated || mySeat?.isSpectating) ? (
+            <View style={styles.spectatorBanner}>
+              <Ionicons name="eye" size={16} color="#BAE6FD" />
+              <Text style={styles.spectatorText}>
+                Spectating — Eliminated • {r.players.filter((p) => !p.isEliminated).length}/
+                {r.players.length} Alive
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Warm Round Wooden Tavern Table (shakes on lethal explosion) */}
+          <Animated.View style={{ transform: [{ translateX: shakeAnim }] }}>
+            <LinearGradient
+              colors={['#6E472B', '#5C3A21', '#3E2616']}
+              style={[
+                styles.roundTable,
+                (mySeat?.isEliminated || mySeat?.isSpectating) && styles.roundTableSpectator,
+              ]}
+            >
             <View style={styles.seatRow}>
               {renderSeat(r.players[0], 0)}
               {renderSeat(r.players[1], 1)}
@@ -315,38 +404,26 @@ export function TrickstersCafeScreen({
                   </Pressable>
                 </>
               ) : r.phase === 'PENALTY_FUSE' && r.fuseState ? (
-                <>
-                  <Text style={styles.centerHeading}>
-                    {r.fuseState.targetPlayerName}: Cut 1 Fuse (3/3)
-                  </Text>
-                  <Text style={styles.centerSub}>
-                    1 of the 3 wires is real and explodes.
-                  </Text>
-                  <View style={styles.wireBtns}>
-                    {(['#EF4444', '#3B82F6', '#EAB308'] as const).map((color, idx) => {
-                      const alreadyCut = r.fuseState!.cutWireIndices.includes(idx);
-                      const isTarget = r.fuseState!.targetPlayerId === player.id;
-                      return (
-                        <Pressable
-                          key={color}
-                          disabled={!isTarget || alreadyCut || tc.isBusy}
-                          onPress={() => void tc.cutFuseWire(idx)}
-                          style={[
-                            styles.wireCutBtn,
-                            { borderColor: color, opacity: alreadyCut ? 0.35 : 1 },
-                          ]}
-                        >
-                          <View style={[styles.wireSwatch, { backgroundColor: color }]} />
-                          <Text style={styles.wireBtnText}>Wire {idx + 1}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </>
+                <TrickstersDynamiteCard
+                  targetName={r.fuseState.targetPlayerName}
+                  isTarget={r.fuseState.targetPlayerId === player.id}
+                  fusesCut={
+                    r.players.find((p) => p.id === r.fuseState!.targetPlayerId)?.fusesCut ?? 0
+                  }
+                  cutWireIndices={
+                    r.cutWiresByPlayerId?.[r.fuseState.targetPlayerId] ??
+                    r.fuseState.cutWireIndices
+                  }
+                  exploded={r.fuseState.exploded}
+                  isBusy={tc.isBusy}
+                  onCutWire={(wireIndex) => void tc.cutFuseWire(wireIndex)}
+                />
               ) : r.phase === 'ROUND_END' ? (
                 <>
                   <Text style={styles.centerHeading}>
-                    {r.fuseState?.exploded ? 'BOOM! Player Eliminated' : 'Safe Wire! Fuse Disarmed'}
+                    {r.fuseState?.exploded
+                      ? `BOOM! ${r.fuseState.targetPlayerName} Eliminated`
+                      : 'Safe Wire! Fuse Disarmed'}
                   </Text>
                   <Text style={styles.centerSub}>
                     Ready to re-deal Round {r.roundNumber + 1} (20 cards).
@@ -359,15 +436,24 @@ export function TrickstersCafeScreen({
                 </>
               ) : r.phase === 'GAME_OVER' ? (
                 <>
-                  <Ionicons name="trophy" size={32} color="#FDE047" />
+                  <View style={styles.championCrown}>
+                    <Ionicons name="trophy" size={34} color="#451A03" />
+                  </View>
                   <Text style={styles.centerHeading}>
-                    Winner: {r.players.find((p) => p.id === r.winnerPlayerId)?.displayName ?? 'Champion'}
+                    Champion: {r.players.find((p) => p.id === r.winnerPlayerId)?.displayName ?? 'Winner'}
                   </Text>
-                  <Pressable onPress={handleLeaveAction} style={styles.goldBtnWrap}>
-                    <LinearGradient colors={['#F59E0B', '#D97706']} style={styles.goldBtn}>
-                      <Text style={styles.goldBtnText}>Back to Lounge</Text>
-                    </LinearGradient>
-                  </Pressable>
+                  <Text style={styles.centerSub}>Last player standing at the table!</Text>
+                  <View style={styles.endActionsRow}>
+                    <Pressable onPress={() => void tc.matchAgain()} style={styles.matchAgainPill}>
+                      <Ionicons name="refresh" size={16} color="#082F49" />
+                      <Text style={styles.matchAgainPillText}>Match again</Text>
+                    </Pressable>
+                    <Pressable onPress={handleLeaveAction} style={styles.goldBtnWrap}>
+                      <LinearGradient colors={['#F59E0B', '#D97706']} style={styles.goldBtn}>
+                        <Text style={styles.goldBtnText}>Leave</Text>
+                      </LinearGradient>
+                    </Pressable>
+                  </View>
                 </>
               ) : (
                 <>
@@ -398,7 +484,8 @@ export function TrickstersCafeScreen({
               {renderSeat(r.players[2], 2)}
               {renderSeat(r.players[3], 3)}
             </View>
-          </LinearGradient>
+            </LinearGradient>
+          </Animated.View>
 
           {/* Local Hand & Play / Question / Check Controls */}
           {!isMatchmaking && r.phase === 'TURN_ACTIVE' && !mySeat?.isEliminated ? (
@@ -687,15 +774,29 @@ export function TrickstersCafeScreen({
       <TrickstersSettingsDrawer
         visible={settingsVisible}
         prefs={tc.prefs}
+        showMatchAgain={Boolean(tc.room)}
         onUpdatePrefs={tc.updatePrefs}
+        onMatchAgain={() => void tc.matchAgain()}
         onLeave={handleLeaveAction}
         onClose={() => setSettingsVisible(false)}
+      />
+      <TrickstersLeaveModal
+        visible={leaveConfirmVisible}
+        onStay={() => setLeaveConfirmVisible(false)}
+        onConfirmLeave={confirmLeaveNow}
       />
       <TrickstersShopDrawer
         visible={shopVisible}
         prefs={tc.prefs}
         onUpdatePrefs={tc.updatePrefs}
         onClose={() => setShopVisible(false)}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.boomFlashOverlay,
+          { opacity: flashAnim },
+        ]}
       />
     </LinearGradient>
   );
@@ -929,6 +1030,84 @@ const styles = StyleSheet.create({
     borderColor: '#8B5A2B',
     padding: 14,
     gap: 14,
+  },
+  roundTableSpectator: {
+    borderColor: '#38BDF8',
+    opacity: 0.9,
+  },
+  sfxPill: {
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(245,158,11,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,158,11,0.4)',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  sfxText: { color: '#FDE68A', fontSize: 11.5, fontWeight: '800' },
+  penaltyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(185,28,28,0.42)',
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  penaltyBannerText: { color: '#FFFBEB', fontSize: 12.5, fontWeight: '900', flex: 1 },
+  penaltyLifePill: {
+    backgroundColor: '#1A110C',
+    color: '#4ADE80',
+    fontSize: 11.5,
+    fontWeight: '900',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    fontVariant: ['tabular-nums'],
+  },
+  spectatorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(14,116,144,0.42)',
+    borderWidth: 1,
+    borderColor: '#38BDF8',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  spectatorText: { color: '#E0F2FE', fontSize: 12, fontWeight: '800' },
+  championCrown: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#FDE047',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 3,
+    borderColor: '#FFFBEB',
+  },
+  endActionsRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  matchAgainPill: {
+    minHeight: 50,
+    borderRadius: 999,
+    backgroundColor: '#38BDF8',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+  },
+  matchAgainPillText: { color: '#082F49', fontSize: 14.5, fontWeight: '900' },
+  boomFlashOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#EF4444',
   },
   seatRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
   seatCard: {

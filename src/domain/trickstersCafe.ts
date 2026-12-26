@@ -134,12 +134,23 @@ export function shouldAutoQuestion(
 export function assignRealFuses(
   players: readonly TrickstersPlayerSeat[],
   existing: Record<string, number> = {},
+  cutWiresByPlayerId: Record<string, number[]> = {},
   rng: () => number = Math.random,
 ): Record<string, number> {
   const next: Record<string, number> = { ...existing };
   for (const p of players) {
-    if (typeof next[p.id] !== 'number' || next[p.id] < 0 || next[p.id] >= TRICKSTERS_CONSTANTS.fusesPerPlayer) {
-      next[p.id] = Math.floor(rng() * TRICKSTERS_CONSTANTS.fusesPerPlayer);
+    const cut = cutWiresByPlayerId[p.id] ?? [];
+    const current = next[p.id];
+    const validCurrent =
+      typeof current === 'number' &&
+      current >= 0 &&
+      current < TRICKSTERS_CONSTANTS.fusesPerPlayer &&
+      !cut.includes(current);
+    if (!validCurrent) {
+      const remaining = [0, 1, 2].filter((idx) => !cut.includes(idx));
+      if (remaining.length > 0) {
+        next[p.id] = remaining[Math.floor(rng() * remaining.length) % remaining.length];
+      }
     }
   }
   return next;
@@ -187,7 +198,12 @@ export function dealTrickstersRound(
   }
 
   const firstSeat = alive[Math.floor(rng() * alive.length)];
-  const realFuseByPlayerId = assignRealFuses(alive, snapshot.realFuseByPlayerId, rng);
+  const realFuseByPlayerId = assignRealFuses(
+    alive,
+    snapshot.realFuseByPlayerId,
+    snapshot.room.cutWiresByPlayerId ?? {},
+    rng,
+  );
 
   return {
     room: {
@@ -407,6 +423,7 @@ export function advanceToFusePenalty(
     throw new Error('Penalized player not found.');
   }
 
+  const existingCuts = snapshot.room.cutWiresByPlayerId?.[targetId] ?? [];
   return {
     ...snapshot,
     room: {
@@ -416,7 +433,7 @@ export function advanceToFusePenalty(
       fuseState: {
         targetPlayerId: targetId,
         targetPlayerName: target.displayName,
-        cutWireIndices: [],
+        cutWireIndices: [...existingCuts],
         exploded: false,
         lastCutIndex: null,
       },
@@ -426,12 +443,13 @@ export function advanceToFusePenalty(
 }
 
 /**
- * Rules Slide 4 (3-fuse `3/3` rule — extensible hook for post-02:31 wire-cut visuals):
- * - Player cuts one uncut fuse index (`0`, `1`, or `2`).
+ * Rules Slide 4 (3-fuse `3/3` rule + post-02:31 wire-cutting flow):
+ * - Player cuts one uncut fuse index (`0` = red, `1` = blue, `2` = yellow).
+ * - Rejects cutting an already-cut wire so `3/3 -> 2/3 -> 1/3` stays accurate across rounds.
  * - If it matches the player's hidden real fuse, the bomb explodes and eliminates them
  *   (entering spectator state). If 1 player remains, they win (`GAME_OVER`).
  * - Otherwise, the fuse is marked cut (`fusesCut += 1`), the round ends, and the next
- *   round can be re-dealt cleanly.
+ *   round re-deals cleanly with previously cut fuses preserved.
  */
 export function cutTrickstersFuse(
   snapshot: TrickstersEngineSnapshot,
@@ -450,17 +468,24 @@ export function cutTrickstersFuse(
     throw new Error('Fuse wire index must be 0, 1, or 2.');
   }
 
+  const prevCutWires = room.cutWiresByPlayerId?.[playerId] ?? room.fuseState.cutWireIndices ?? [];
+  if (prevCutWires.includes(wireIndex)) {
+    throw new Error('That wire has already been cut.');
+  }
+
   const realFuse = snapshot.realFuseByPlayerId[playerId] ?? 0;
   const exploded = wireIndex === realFuse;
+  const nextCutWires = Array.from(new Set([...prevCutWires, wireIndex]));
 
   const updatedPlayers = room.players.map((p) => {
     if (p.id !== playerId) return p;
-    const nextCut = Math.min(TRICKSTERS_CONSTANTS.fusesPerPlayer, p.fusesCut + 1);
+    const nextCut = Math.min(TRICKSTERS_CONSTANTS.fusesPerPlayer, nextCutWires.length);
+    const out = exploded || nextCut >= TRICKSTERS_CONSTANTS.fusesPerPlayer;
     return {
       ...p,
       fusesCut: exploded ? TRICKSTERS_CONSTANTS.fusesPerPlayer : nextCut,
-      isEliminated: exploded || nextCut >= TRICKSTERS_CONSTANTS.fusesPerPlayer,
-      isSpectating: exploded || nextCut >= TRICKSTERS_CONSTANTS.fusesPerPlayer,
+      isEliminated: out,
+      isSpectating: out,
     };
   });
 
@@ -473,14 +498,72 @@ export function cutTrickstersFuse(
       ...room,
       phase: gameOver ? 'GAME_OVER' : 'ROUND_END',
       players: updatedPlayers,
+      cutWiresByPlayerId: {
+        ...(room.cutWiresByPlayerId ?? {}),
+        [playerId]: nextCutWires,
+      },
       winnerPlayerId: gameOver ? (alive[0]?.id ?? null) : null,
       fuseState: {
         ...room.fuseState,
-        cutWireIndices: Array.from(new Set([...room.fuseState.cutWireIndices, wireIndex])),
+        cutWireIndices: nextCutWires,
         exploded,
         lastCutIndex: wireIndex,
       },
       updatedAt: nowMs,
     },
+  };
+}
+
+/**
+ * Cleanly resets every seated player's fuses, elimination/spectator flags, and hands
+ * for a "Match again" rematch at the same table.
+ */
+export function resetTrickstersMatch(
+  snapshot: TrickstersEngineSnapshot,
+  rng: () => number = Math.random,
+  nowMs: number = Date.now(),
+): TrickstersEngineSnapshot {
+  const resetPlayers = snapshot.room.players.map((p) => ({
+    ...p,
+    fusesCut: 0,
+    isEliminated: false,
+    isSpectating: false,
+    handCount: 0,
+  }));
+  const freshBase: TrickstersEngineSnapshot = {
+    room: {
+      ...snapshot.room,
+      phase: 'MATCHMAKING',
+      roundNumber: 0,
+      themeCard: null,
+      players: resetPlayers,
+      activeTurnPlayerId: null,
+      turnDeadlineMs: null,
+      lastPlay: null,
+      revealResult: null,
+      fuseState: null,
+      cutWiresByPlayerId: {},
+      winnerPlayerId: null,
+      updatedAt: nowMs,
+    },
+    handsByPlayerId: {},
+    playedCardsById: {},
+    realFuseByPlayerId: {},
+  };
+  if (resetPlayers.length >= TRICKSTERS_CONSTANTS.minPlayersToStart) {
+    return dealTrickstersRound(freshBase, rng, nowMs);
+  }
+  return freshBase;
+}
+
+export function getTrickstersSfxCue(
+  event: 'safe_cut' | 'explosion' | 'reveal_ok' | 'reveal_bluff' | 'card_play',
+  sfxVolume: number,
+): { shouldPlay: boolean; event: string; gain: number } {
+  const clamped = Math.max(0, Math.min(100, sfxVolume));
+  return {
+    shouldPlay: clamped > 0,
+    event,
+    gain: Number((clamped / 100).toFixed(2)),
   };
 }

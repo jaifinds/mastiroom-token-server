@@ -7,11 +7,14 @@ import {
   TRICKSTERS_CONSTANTS,
   TRICKSTERS_RULES_SLIDES,
   advanceToFusePenalty,
+  assignRealFuses,
   buildTrickstersDeck,
   cutTrickstersFuse,
   dealTrickstersRound,
+  getTrickstersSfxCue,
   isCardMatchingTheme,
   playTrickstersCards,
+  resetTrickstersMatch,
   resolveTrickstersQuestion,
 } from '@/domain/trickstersCafe';
 import { FirebaseTrickstersCafeService } from '@/services/firebase/FirebaseTrickstersCafeService';
@@ -213,10 +216,16 @@ describe('Tricksters Cafe Rules Engine (Up to Rules Slide 4 / 02:31)', () => {
     expect(afterSafe.room.players.find((p) => p.id === 'p-1')?.fusesCut).toBe(1);
 
     // Cut real live wire 2 -> BOOM, p-1 eliminated & p-2 wins!
+    // Rejects re-cutting an already-cut wire across rounds (3/3 -> 2/3 persisted!)
+    const reDealt = dealTrickstersRound(afterSafe, () => 0.0, 3500);
+    expect(reDealt.room.cutWiresByPlayerId?.['p-1']).toEqual([0]);
+    const assigned = assignRealFuses(reDealt.room.players, {}, reDealt.room.cutWiresByPlayerId, () => 0.0);
+    expect(assigned['p-1']).not.toBe(0);
+
     const retryPenalty: TrickstersEngineSnapshot = {
-      ...afterSafe,
+      ...reDealt,
       room: {
-        ...afterSafe.room,
+        ...reDealt.room,
         phase: 'PENALTY_FUSE',
         fuseState: {
           targetPlayerId: 'p-1',
@@ -226,17 +235,33 @@ describe('Tricksters Cafe Rules Engine (Up to Rules Slide 4 / 02:31)', () => {
           lastCutIndex: 0,
         },
       },
+      realFuseByPlayerId: { 'p-1': 2, 'p-2': 0 },
     };
+    expect(() => cutTrickstersFuse(retryPenalty, 'p-1', 0, 3600)).toThrow(/already been cut/i);
+
     const afterBoom = cutTrickstersFuse(retryPenalty, 'p-1', 2, 4000);
     expect(afterBoom.room.phase).toBe('GAME_OVER');
     expect(afterBoom.room.fuseState?.exploded).toBe(true);
     expect(afterBoom.room.winnerPlayerId).toBe('p-2');
     expect(afterBoom.room.players.find((p) => p.id === 'p-1')?.isEliminated).toBe(true);
     expect(afterBoom.room.players.find((p) => p.id === 'p-1')?.isSpectating).toBe(true);
+
+    // Match again resets fuses, spectator/eliminated flags, and re-deals a fresh round
+    const rematch = resetTrickstersMatch(afterBoom, () => 0.2, 5000);
+    expect(rematch.room.phase).toBe('TURN_ACTIVE');
+    expect(rematch.room.roundNumber).toBe(1);
+    expect(rematch.room.cutWiresByPlayerId).toEqual({});
+    expect(rematch.room.winnerPlayerId).toBeNull();
+    expect(rematch.room.players.every((p) => p.fusesCut === 0 && !p.isEliminated && !p.isSpectating)).toBe(true);
+
+    // SFX gain respects Game effect slider (0 = muted)
+    expect(getTrickstersSfxCue('safe_cut', 0)).toEqual({ shouldPlay: false, event: 'safe_cut', gain: 0 });
+    expect(getTrickstersSfxCue('explosion', 75)).toEqual({ shouldPlay: true, event: 'explosion', gain: 0.75 });
   });
 
-  it('wires zero mock bots in production container for Tricksters Cafe', async () => {
+  it('wires zero mock bots in production container and deletes empty table cleanly on leave', async () => {
     const store = new Map<string, Record<string, unknown>>();
+    const deletedPaths: string[] = [];
     const container = createServiceContainer(
       {
         firebase: {
@@ -267,6 +292,7 @@ describe('Tricksters Cafe Rules Engine (Up to Rules Slide 4 / 02:31)', () => {
               store.set(p, merge ? { ...(store.get(p) ?? {}), ...d } : d);
             },
             deleteDoc: async (p) => {
+              deletedPaths.push(p);
               store.delete(p);
             },
             queryCollection: async () => [],
@@ -293,5 +319,8 @@ describe('Tricksters Cafe Rules Engine (Up to Rules Slide 4 / 02:31)', () => {
     expect(created.players).toHaveLength(1);
     expect(created.maxPlayers).toBe(4);
     expect(created.phase).toBe('MATCHMAKING');
+
+    await container.tricksters!.leaveRoom(created.roomId, 'u1');
+    expect(deletedPaths).toContain(`tricksters_rooms/${created.roomId}`);
   });
 });

@@ -115,6 +115,8 @@ export interface TrickstersRoomState {
   lastPlay: TrickstersPlayedBatch | null;
   revealResult: TrickstersRevealResult | null;
   fuseState: TrickstersFuseState | null;
+  /** Persisted per-player cut wire indices across rounds so cut fuses never reset mid-match */
+  cutWiresByPlayerId?: Record<string, number[]>;
   winnerPlayerId: string | null;
   bulletComments: TrickstersBulletComment[];
   updatedAt: number;

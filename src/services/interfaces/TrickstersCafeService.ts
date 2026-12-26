@@ -36,6 +36,7 @@ export interface TrickstersCafeService {
   advanceToPenalty(roomId: string): Promise<TrickstersRoomState>;
   cutFuse(roomId: string, playerId: string, wireIndex: number): Promise<TrickstersRoomState>;
   startNextRound(roomId: string): Promise<TrickstersRoomState>;
+  matchAgain(roomId: string): Promise<TrickstersRoomState>;
   sendBulletComment(
     roomId: string,
     senderId: string,

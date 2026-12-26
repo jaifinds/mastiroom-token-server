@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Vibration } from 'react-native';
-import { TRICKSTERS_CONSTANTS } from '@/domain/trickstersCafe';
+import { TRICKSTERS_CONSTANTS, getTrickstersSfxCue } from '@/domain/trickstersCafe';
 import { DEFAULT_TRICKSTERS_PREFS } from '@/services/firebase/FirebaseTrickstersCafeService';
 import type { TrickstersCafeService } from '@/services/interfaces/TrickstersCafeService';
 import { services } from '@/services/ServiceContainer';
@@ -30,6 +30,7 @@ export function useTrickstersCafe(
   const [noStrangers, setNoStrangers] = useState(false);
   const [prefs, setPrefs] = useState<TrickstersPreferences>(DEFAULT_TRICKSTERS_PREFS);
   const [isBusy, setIsBusy] = useState(false);
+  const [lastSfxLabel, setLastSfxLabel] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const unsubRef = useRef<(() => void) | null>(null);
 
@@ -221,13 +222,15 @@ export function useTrickstersCafe(
       setRoom(next);
       setSelectedCardIds([]);
       await refreshHand(next.roomId);
+      const cue = getTrickstersSfxCue('card_play', prefs.sfxVolume);
+      if (cue.shouldPlay) setLastSfxLabel('Card snap');
       if (prefs.vibrationEnabled) Vibration.vibrate(30);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not play cards.');
     } finally {
       setIsBusy(false);
     }
-  }, [player, prefs.vibrationEnabled, refreshHand, room, selectedCardIds, svc]);
+  }, [player, prefs.sfxVolume, prefs.vibrationEnabled, refreshHand, room, selectedCardIds, svc]);
 
   const questionPreviousPlayer = useCallback(async () => {
     if (!svc || !room || !player) return;
@@ -236,13 +239,20 @@ export function useTrickstersCafe(
     try {
       const next = await svc.questionPrevious(room.roomId, player.id);
       setRoom(next);
+      const cue = getTrickstersSfxCue(
+        next.revealResult?.questionSucceeded ? 'reveal_bluff' : 'reveal_ok',
+        prefs.sfxVolume,
+      );
+      if (cue.shouldPlay) {
+        setLastSfxLabel(next.revealResult?.questionSucceeded ? 'Bluff caught!' : 'Cards matched!');
+      }
       if (prefs.vibrationEnabled) Vibration.vibrate([0, 45, 45, 45]);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not challenge.');
     } finally {
       setIsBusy(false);
     }
-  }, [player, prefs.vibrationEnabled, room, svc]);
+  }, [player, prefs.sfxVolume, prefs.vibrationEnabled, room, svc]);
 
   const proceedToFusePenalty = useCallback(async () => {
     if (!svc || !room) return;
@@ -266,8 +276,13 @@ export function useTrickstersCafe(
       try {
         const next = await svc.cutFuse(room.roomId, player.id, wireIndex);
         setRoom(next);
+        const exploded = Boolean(next.fuseState?.exploded);
+        const cue = getTrickstersSfxCue(exploded ? 'explosion' : 'safe_cut', prefs.sfxVolume);
+        if (cue.shouldPlay) {
+          setLastSfxLabel(exploded ? 'BOOM! Explosion' : 'Snip! Safe wire');
+        }
         if (prefs.vibrationEnabled) {
-          Vibration.vibrate(next.fuseState?.exploded ? [0, 140, 60, 160] : 50);
+          Vibration.vibrate(exploded ? [0, 140, 60, 160] : 50);
         }
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Could not cut fuse.');
@@ -275,7 +290,7 @@ export function useTrickstersCafe(
         setIsBusy(false);
       }
     },
-    [player, prefs.vibrationEnabled, room, svc],
+    [player, prefs.sfxVolume, prefs.vibrationEnabled, room, svc],
   );
 
   const dealNextRound = useCallback(async () => {
@@ -287,9 +302,28 @@ export function useTrickstersCafe(
       setRoom(next);
       setSelectedCardIds([]);
       setIsCheckingHand(false);
+      setLastSfxLabel(null);
       await refreshHand(next.roomId);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not start next round.');
+    } finally {
+      setIsBusy(false);
+    }
+  }, [refreshHand, room, svc]);
+
+  const matchAgain = useCallback(async () => {
+    if (!svc || !room) return;
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const next = await svc.matchAgain(room.roomId);
+      setRoom(next);
+      setSelectedCardIds([]);
+      setIsCheckingHand(false);
+      setLastSfxLabel(null);
+      await refreshHand(next.roomId);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Could not start rematch.');
     } finally {
       setIsBusy(false);
     }
@@ -332,6 +366,8 @@ export function useTrickstersCafe(
     proceedToFusePenalty,
     cutFuseWire,
     dealNextRound,
+    matchAgain,
+    lastSfxLabel,
     sendBulletComment,
   };
 }

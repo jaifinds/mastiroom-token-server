@@ -7,7 +7,9 @@ import type { TrickstersPreferences } from '@/types/tricksters';
 interface TrickstersSettingsDrawerProps {
   visible: boolean;
   prefs: TrickstersPreferences;
+  showMatchAgain?: boolean;
   onUpdatePrefs: (patch: Partial<TrickstersPreferences>) => void;
+  onMatchAgain?: () => void;
   onLeave: () => void;
   onClose: () => void;
 }
@@ -50,7 +52,9 @@ function StepVolumeBar({
 export function TrickstersSettingsDrawer({
   visible,
   prefs,
+  showMatchAgain = false,
   onUpdatePrefs,
+  onMatchAgain,
   onLeave,
   onClose,
 }: TrickstersSettingsDrawerProps) {
@@ -104,17 +108,33 @@ export function TrickstersSettingsDrawer({
             />
           </View>
 
-          <Pressable
-            onPress={() => {
-              onClose();
-              onLeave();
-            }}
-            accessibilityRole="button"
-            style={styles.leaveBtn}
-          >
-            <Ionicons name="exit-outline" size={18} color="#FECACA" />
-            <Text style={styles.leaveText}>Leave</Text>
-          </Pressable>
+          <View style={styles.footerRow}>
+            {showMatchAgain && onMatchAgain ? (
+              <Pressable
+                onPress={() => {
+                  onClose();
+                  onMatchAgain();
+                }}
+                accessibilityRole="button"
+                style={styles.matchAgainBtn}
+              >
+                <Ionicons name="refresh" size={17} color="#E0F2FE" />
+                <Text style={styles.matchAgainText}>Match again</Text>
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              onPress={() => {
+                onClose();
+                onLeave();
+              }}
+              accessibilityRole="button"
+              style={[styles.leaveBtn, showMatchAgain && onMatchAgain ? { flex: 1 } : undefined]}
+            >
+              <Ionicons name="exit-outline" size={18} color="#FECACA" />
+              <Text style={styles.leaveText}>Leave</Text>
+            </Pressable>
+          </View>
         </Pressable>
       </Pressable>
     </Modal>
@@ -190,6 +210,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  footerRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  matchAgainBtn: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 999,
+    backgroundColor: 'rgba(56,189,248,0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.45)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  matchAgainText: {
+    color: '#E0F2FE',
+    fontSize: 14,
+    fontWeight: '900',
+  },
   leaveBtn: {
     minHeight: 46,
     borderRadius: 999,
@@ -200,7 +242,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    marginTop: 4,
   },
   leaveText: {
     color: '#FECACA',

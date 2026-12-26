@@ -5,6 +5,7 @@ import {
   cutTrickstersFuse,
   dealTrickstersRound,
   playTrickstersCards,
+  resetTrickstersMatch,
   resolveTrickstersQuestion,
 } from '@/domain/trickstersCafe';
 import { stripDangerousKeys } from '@/security';
@@ -346,6 +347,13 @@ export class FirebaseTrickstersCafeService implements TrickstersCafeService {
   async startNextRound(roomId: string): Promise<TrickstersRoomState> {
     const snap = await this.loadSnapshot(roomId);
     const next = dealTrickstersRound(snap);
+    await this.persistPublicAndEngine(next);
+    return next.room;
+  }
+
+  async matchAgain(roomId: string): Promise<TrickstersRoomState> {
+    const snap = await this.loadSnapshot(roomId);
+    const next = resetTrickstersMatch(snap);
     await this.persistPublicAndEngine(next);
     return next.room;
   }
