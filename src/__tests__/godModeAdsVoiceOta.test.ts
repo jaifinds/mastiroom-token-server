@@ -1,3 +1,4 @@
+import { OFFICIAL_GOOGLE_TEST_AD_UNITS, PRODUCTION_ADMOB_DEFAULTS, resolveEnvConfig } from '@/config';
 import { shouldRunOtaCheck } from '@/config/otaGuard';
 import { AdMobAdvertisingService, type AdMobClientDriver } from '@/services/ads';
 import {
@@ -210,5 +211,30 @@ describe('Expo EAS OTA Update Guard', () => {
     expect(shouldRunOtaCheck(false, false)).toBe(false);
     // NODE_ENV is 'test' in Jest so shouldRunOtaCheck always returns false here
     expect(shouldRunOtaCheck(false, true)).toBe(false);
+  });
+});
+
+describe('Preview AdMob Test Unit Flag vs Production Live Defaults', () => {
+  const prevFlag = process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS;
+  afterEach(() => {
+    if (prevFlag === undefined) {
+      delete process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS;
+    } else {
+      process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS = prevFlag;
+    }
+  });
+
+  it('uses live IDs in production when flag is unset and official Google test IDs when flag is true', () => {
+    delete process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS;
+    const prod = resolveEnvConfig(false);
+    expect(prod.admob.bannerUnitId).toBe(PRODUCTION_ADMOB_DEFAULTS.bannerUnitId);
+    expect(prod.admob.rewardedUnitId).toBe(PRODUCTION_ADMOB_DEFAULTS.rewardedUnitId);
+    expect(prod.admob.isTestMode).toBe(false);
+
+    process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS = 'true';
+    const preview = resolveEnvConfig();
+    expect(preview.admob.bannerUnitId).toBe(OFFICIAL_GOOGLE_TEST_AD_UNITS.banner);
+    expect(preview.admob.rewardedUnitId).toBe(OFFICIAL_GOOGLE_TEST_AD_UNITS.rewarded);
+    expect(preview.admob.isTestMode).toBe(true);
   });
 });

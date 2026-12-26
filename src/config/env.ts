@@ -80,8 +80,33 @@ export function isDevRuntime(): boolean {
   return process.env.NODE_ENV !== 'production';
 }
 
+/**
+ * Returns true when official Google test AdMob unit IDs should be used in a
+ * non-production preview build (e.g. while the AdMob app is still "Requires review").
+ * ALWAYS returns false on the EAS `production` channel so live AABs keep live IDs.
+ */
+export function isPreviewAdTestMode(): boolean {
+  if (cleanEnv(process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS).toLowerCase() === 'true') {
+    return true;
+  }
+  if (process.env.NODE_ENV === 'test') {
+    return false;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const updates = require('expo-updates') as { channel?: string | null };
+    if (typeof updates?.channel === 'string' && updates.channel.toLowerCase() === 'preview') {
+      return true;
+    }
+  } catch {
+    // expo-updates unavailable (Node / local dev)
+  }
+  return false;
+}
+
 export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
   const devMode = forceDev ?? isDevRuntime();
+  const useTestAdUnits = devMode || (!forceDev && isPreviewAdTestMode());
 
   // Static process.env.EXPO_PUBLIC_* accesses allow Expo/Metro to inline values at build time.
   // Rejects blank or malformed unit IDs (e.g. App ID with "~" pasted into a Unit ID slot).
@@ -98,9 +123,9 @@ export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
     OFFICIAL_GOOGLE_TEST_AD_UNITS.interstitial,
   );
 
-  const bannerUnitId = devMode ? OFFICIAL_GOOGLE_TEST_AD_UNITS.banner : prodBanner;
-  const rewardedUnitId = devMode ? OFFICIAL_GOOGLE_TEST_AD_UNITS.rewarded : prodRewarded;
-  const interstitialUnitId = devMode
+  const bannerUnitId = useTestAdUnits ? OFFICIAL_GOOGLE_TEST_AD_UNITS.banner : prodBanner;
+  const rewardedUnitId = useTestAdUnits ? OFFICIAL_GOOGLE_TEST_AD_UNITS.rewarded : prodRewarded;
+  const interstitialUnitId = useTestAdUnits
     ? OFFICIAL_GOOGLE_TEST_AD_UNITS.interstitial
     : prodInterstitial;
 
@@ -165,7 +190,7 @@ export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
       interstitialUnitId,
       rewardedUnitId,
       isTestMode:
-        devMode ||
+        useTestAdUnits ||
         bannerUnitId === OFFICIAL_GOOGLE_TEST_AD_UNITS.banner ||
         rewardedUnitId === OFFICIAL_GOOGLE_TEST_AD_UNITS.rewarded,
     },

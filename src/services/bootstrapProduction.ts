@@ -301,7 +301,11 @@ function formatAdSdkError(err: unknown, adUnitId?: string): string {
     const code = rawCode.toLowerCase();
     const msgLower = rawMsg.toLowerCase();
 
-    console.warn('[MastiRoom AdMob]', { code: rawCode, message: rawMsg, adUnitId });
+    console.warn('[MastiRoom AdMob] AdEventType.ERROR', {
+      code: rawCode || 'unknown',
+      message: rawMsg || 'no message',
+      adUnitId,
+    });
 
     if (code.includes('network') || msgLower.includes('network')) {
       return 'No internet connection. Please check your network and try again.';

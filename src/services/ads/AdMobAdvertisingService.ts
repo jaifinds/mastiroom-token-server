@@ -158,12 +158,21 @@ export class AdMobAdvertisingService implements AdvertisingService {
           this.rewardedState = 'error';
           this.rewardedLastError =
             this.driver?.getLastError?.() || 'No ad available right now. Please try again in a moment.';
+          console.warn('[MastiRoom AdMob Rewarded] Preload failed', {
+            adUnitId: AD_UNITS.rewardedUnitId,
+            nonPersonalizedOnly: !this.consentState.canRequestPersonalizedAds,
+            error: this.rewardedLastError,
+          });
           this.scheduleBackoffRetry();
         }
       } catch (err) {
         this.rewardedState = 'error';
         this.rewardedLastError =
           err instanceof Error ? err.message : 'Unable to load an ad right now.';
+        console.warn('[MastiRoom AdMob Rewarded] Preload exception', {
+          adUnitId: AD_UNITS.rewardedUnitId,
+          error: this.rewardedLastError,
+        });
         this.scheduleBackoffRetry();
       } finally {
         this.preloadInFlight = null;
@@ -223,6 +232,11 @@ export class AdMobAdvertisingService implements AdvertisingService {
       if (result.status === 'no_ad' || result.status === 'error') {
         this.rewardedState = 'error';
         this.rewardedLastError = result.errorMessage ?? AD_MESSAGES.noAdFound;
+        console.warn('[MastiRoom AdMob Rewarded] Show failed', {
+          status: result.status,
+          adUnitId: AD_UNITS.rewardedUnitId,
+          errorMessage: this.rewardedLastError,
+        });
         return {
           status: result.status,
           rewardCoins: 0,
