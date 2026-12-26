@@ -219,7 +219,7 @@ function buildLiveKitDriver(): LiveKitClientDriver {
       }
       const res = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, {
         title: 'Microphone Permission',
-        message: 'MastiRoom uses your microphone for live turn-by-turn voice games.',
+        message: 'Jokoo uses your microphone for live turn-by-turn voice games.',
         buttonPositive: 'Allow',
         buttonNegative: 'Deny',
       });

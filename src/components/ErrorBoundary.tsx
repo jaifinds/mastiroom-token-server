@@ -11,7 +11,7 @@ interface ErrorBoundaryState {
 
 /**
  * Top-level React ErrorBoundary preventing unhandled JS render exceptions
- * from crashing MastiRoom to a blank white screen.
+ * from crashing Jokoo to a blank white screen.
  */
 export class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -45,7 +45,7 @@ export class ErrorBoundary extends React.Component<
           <Ionicons name="alert-circle" size={44} color="#FDE047" />
           <Text style={styles.title}>Something went wrong</Text>
           <Text style={styles.body} numberOfLines={4}>
-            {this.state.message || 'MastiRoom ran into a temporary glitch.'}
+            {this.state.message || 'Jokoo ran into a temporary glitch.'}
           </Text>
           <Pressable
             onPress={this.handleReset}

@@ -4,12 +4,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { AppButton, AvatarBadge, BannerAdSlot } from '@/components/ui';
+import { BrandEmblem } from '@/components/ui/BrandEmblem';
 import { STAKES_CONFIG } from '@/constants';
 import { services } from '@/services/ServiceContainer';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
 import type { StakeTier } from '@/types';
 
-import LOGO_CREST from '../../assets/images/mastiroom_logo.jpg';
 import CLASSIC_MASCOT from '../../assets/images/mascot_spy_classic.jpg';
 import WORDLESS_MASCOT from '../../assets/images/mascot_spy_wordless.jpg';
 
@@ -110,9 +110,23 @@ export function ModeSelectScreen({
         </View>
 
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-          {/* 3D MastiRoom Crest Logo */}
+          {/* Clean Jokoo Play-Token Crest */}
           <View style={styles.logoWrap}>
-            <Image source={LOGO_CREST} style={styles.logoImg} resizeMode="contain" />
+            <BrandEmblem size={88} />
+            <Text
+              style={{
+                color: '#FDE047',
+                fontSize: 28,
+                fontWeight: '900',
+                letterSpacing: 1.5,
+                marginTop: 6,
+                textShadowColor: 'rgba(6, 24, 72, 0.55)',
+                textShadowOffset: { width: 0, height: 2 },
+                textShadowRadius: 5,
+              }}
+            >
+              JOKOO
+            </Text>
           </View>
 
           {/* Two Glossy Illustrated Mode Buttons */}

@@ -416,7 +416,7 @@ export function HomeScreen({
                   <Text style={styles.liveChipText}>LIVE VOICE • 3–6</Text>
                 </View>
                 <Text style={styles.heroTitle}>Who&apos;s the Spy</Text>
-                <Text style={styles.heroSub}>Tap to enter MastiRoom</Text>
+                <Text style={styles.heroSub}>Tap to enter Jokoo</Text>
               </View>
             </Pressable>
 

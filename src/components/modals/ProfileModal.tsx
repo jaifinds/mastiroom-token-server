@@ -396,7 +396,7 @@ export function ProfileModal({
           <View style={[styles.confirmCard, Shadows.hero]}>
             <Ionicons name="warning" size={32} color={Colors.danger} />
             <Text style={[Typography.screenTitle, styles.confirmTitle]}>
-              Delete MastiRoom Account?
+              Delete Jokoo Account?
             </Text>
             <Text style={[Typography.body, styles.confirmSub]}>
               This permanently removes your profile, DOB, friends, and session data, and signs you out.

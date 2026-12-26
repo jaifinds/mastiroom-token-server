@@ -27,7 +27,7 @@ export function RankingModal({ visible, entries, onClose }: RankingModalProps) {
           <View style={styles.header}>
             <View style={styles.titleRow}>
               <Ionicons name="trophy" size={22} color={Colors.goldDark} />
-              <Text style={[Typography.screenTitle, styles.title]}>MastiRoom Leaderboard</Text>
+              <Text style={[Typography.screenTitle, styles.title]}>Jokoo Leaderboard</Text>
             </View>
             <Pressable
               onPress={onClose}

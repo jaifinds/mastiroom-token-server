@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "MastiRoom",
+    "name": "Jokoo",
     "slug": "spyvoice",
     "version": "1.0.0",
     "runtimeVersion": {
@@ -46,7 +46,7 @@
     "ios": {
       "supportsTablet": false,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "MastiRoom uses your microphone so you can play live voice social deduction rounds with other players."
+        "NSMicrophoneUsageDescription": "Jokoo uses your microphone so you can play live voice social deduction rounds with other players."
       }
     },
     "plugins": [

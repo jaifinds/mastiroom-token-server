@@ -104,7 +104,7 @@ export function BannerAdSlot({ unitId, isTestMode }: BannerAdSlotProps) {
       </View>
       <View style={styles.copy}>
         <Text style={[Typography.caption, styles.title]} numberOfLines={1}>
-          {loadFailed ? 'Ad temporarily unavailable' : 'MastiRoom Sponsor Banner'}
+          {loadFailed ? 'Ad temporarily unavailable' : 'Jokoo Sponsor Banner'}
         </Text>
         <Text style={[Typography.micro, styles.unit]} numberOfLines={1}>
           {isTestMode ? unitId : 'Dimag Lagao, Games Khelo!'}

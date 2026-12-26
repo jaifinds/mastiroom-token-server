@@ -50,7 +50,7 @@ export function WelcomeScreenModal({
           </View>
 
           <View style={styles.titleBlock}>
-            <Text style={styles.welcome}>Welcome to MastiRoom,</Text>
+            <Text style={styles.welcome}>Welcome to Jokoo,</Text>
             <Text style={styles.name} numberOfLines={1}>
               {displayName}!
             </Text>
@@ -83,7 +83,7 @@ export function WelcomeScreenModal({
           <Pressable
             onPress={onContinue}
             accessibilityRole="button"
-            accessibilityLabel="Get started in MastiRoom"
+            accessibilityLabel="Get started in Jokoo"
             style={({ pressed }) => [
               styles.ctaWrap,
               Shadows.hero,

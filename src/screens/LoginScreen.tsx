@@ -95,7 +95,7 @@ export function LoginScreen({
               <View style={styles.logoBadge}>
                 <BrandEmblem size={104} />
               </View>
-              <Text style={styles.brandTitle}>MastiRoom</Text>
+              <Text style={styles.brandTitle}>Jokoo</Text>
               <View style={styles.taglinePill}>
                 <Text style={styles.taglineText}>Dimag Lagao, Games Khelo!</Text>
               </View>
@@ -251,7 +251,7 @@ export function LoginScreen({
 
               {/* Play Store Required Legal Links */}
               <Text style={[Typography.micro, styles.legalText]}>
-                By continuing, you agree to MastiRoom&apos;s{' '}
+                By continuing, you agree to Jokoo&apos;s{' '}
                 <Text
                   style={styles.legalLink}
                   onPress={() => {

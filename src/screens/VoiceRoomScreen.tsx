@@ -225,7 +225,7 @@ export function VoiceRoomScreen({
     setMenuVisible(false);
     try {
       await Share.share({
-        message: `Join my MastiRoom voice game! Room code: ${room.roomCode} (${room.isWordlessSpy ? 'Wordless Spy' : "Who's the Spy"}) — Dimag Lagao, Games Khelo!`,
+        message: `Join my Jokoo voice game! Room code: ${room.roomCode} (${room.isWordlessSpy ? 'Wordless Spy' : "Who's the Spy"}) — Dimag Lagao, Games Khelo!`,
       });
     } catch {
       void handleCopyCode();

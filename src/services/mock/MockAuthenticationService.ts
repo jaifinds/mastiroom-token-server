@@ -94,7 +94,7 @@ export class MockAuthenticationService implements AuthenticationService {
       id: existing?.id ?? 'player-google-1',
       playerTag: existing?.playerTag ?? 'SPY-4820',
       displayName: existing?.displayName ?? 'Aarya Sharma',
-      email: 'aarya.demo@mastiroom.app',
+      email: 'aarya.demo@jokoo.app',
       authProvider: 'google',
       isGuest: false,
       xp: existing?.xp ?? 120,
@@ -321,7 +321,7 @@ export class MockAuthenticationService implements AuthenticationService {
     this.emit();
     return {
       ok: true,
-      message: 'Your MastiRoom profile and local data have been deleted.',
+      message: 'Your Jokoo profile and local data have been deleted.',
     };
   }
 
