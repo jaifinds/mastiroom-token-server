@@ -21,6 +21,8 @@ export interface LiveKitClientDriver {
     enableOpusRed: true;
     onActiveSpeakersChanged: (speakerIds: string[]) => void;
     onAudioLevelChanged?: (level: number) => void;
+    onReconnecting?: () => void;
+    onReconnected?: () => void;
     onDisconnected: () => void;
   }): Promise<void>;
   setMicrophoneEnabled(enabled: boolean): Promise<void>;

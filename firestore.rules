@@ -39,25 +39,30 @@ service cloud.firestore {
     // --- Public player profile (NO exact DOB, email, phone, or auth tokens!) ---
     match /public_profiles/{uid} {
       allow read: if isSignedIn();
-      allow create, update: if isOwner(uid)
-        && !('dob' in request.resource.data)
-        && !('email' in request.resource.data)
-        && !('phone' in request.resource.data)
-        && !('authToken' in request.resource.data)
-        && request.resource.data.displayName is string
-        && request.resource.data.displayName.size() >= 2
-        && request.resource.data.displayName.size() <= 16
-        && isSafePublicStats();
-      allow delete: if isOwner(uid);
+      allow create, update: if (
+        isAdmin()
+        || (
+          isOwner(uid)
+          && !('dob' in request.resource.data)
+          && !('email' in request.resource.data)
+          && !('phone' in request.resource.data)
+          && !('authToken' in request.resource.data)
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() >= 2
+          && request.resource.data.displayName.size() <= 16
+          && isSafePublicStats()
+        )
+      );
+      allow delete: if isOwner(uid) || isAdmin();
     }
 
     // --- Private user document (exact DOB, email, phone, wallet metadata) ---
-    // NOTE: For full server-side anti-cheat on Blaze/Vercel Admin SDK, move wallet
-    // writes behind authenticated backend endpoints and restrict wallet updates to Admin only.
+    // Only isAdmin() (UID 8pgbu7dmhJcAZV8EIskTK9Sgvin2 or verified ajjubhaifree4@gmail.com)
+    // may bypass normal wallet bounds for God Mode overrides.
     match /users_private/{uid} {
-      allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid) && isSafeWalletWrite();
-      allow delete: if isOwner(uid);
+      allow read: if isOwner(uid) || isAdmin();
+      allow create, update: if isAdmin() || (isOwner(uid) && isSafeWalletWrite());
+      allow delete: if isOwner(uid) || isAdmin();
 
       // Friends list (owner-only)
       match /friends/{friendId} {

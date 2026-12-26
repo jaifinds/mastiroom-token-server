@@ -13,7 +13,7 @@ function delay(ms: number): Promise<void> {
 
 export const AD_MESSAGES = {
   earlyDismiss: 'Ad not completed — watch the full ad to earn coins',
-  noAdFound: 'No ads found. Try again after some time.',
+  noAdFound: 'No ad available right now. Please try again in a moment.',
 } as const;
 
 /**

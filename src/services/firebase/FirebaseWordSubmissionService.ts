@@ -242,6 +242,25 @@ export class FirebaseWordSubmissionService implements WordSubmissionService {
     return { ok: true, submission: updated };
   }
 
+  async deleteSubmittedWord(
+    submissionId: string,
+    requesterUid: string,
+    isAdminOverride = false,
+  ): Promise<WordSubmissionResult> {
+    if (!isAdminOverride && (!requesterUid || requesterUid !== this.adminUid)) {
+      return {
+        ok: false,
+        errorCode: 'UNAUTHORIZED_ADMIN',
+        errorMessage: 'Only an authorized admin can delete submitted words.',
+      };
+    }
+    const target = this.cachedSubmissions.find((s) => s.id === submissionId);
+    this.cachedSubmissions = this.cachedSubmissions.filter((s) => s.id !== submissionId);
+    await this.delegate.deleteSubmittedWord?.(submissionId, requesterUid, isAdminOverride);
+    await this.firestore.deleteDoc(`submitted_words/${submissionId}`);
+    return { ok: true, submission: target };
+  }
+
   subscribe(listener: (submissions: CustomWordSubmission[]) => void): () => void {
     return this.delegate.subscribe(listener);
   }

@@ -4,7 +4,8 @@ export type TransactionKind =
   | 'ranked_entry'
   | 'early_exit_penalty'
   | 'match_reward'
-  | 'cosmetic_purchase';
+  | 'cosmetic_purchase'
+  | 'admin_override';
 
 export interface CoinTransaction {
   id: string;
@@ -48,7 +49,8 @@ export interface EconomyResult<T = CoinWalletState> {
     | 'ITEM_NOT_FOUND'
     | 'ALREADY_OWNED'
     | 'NOT_OWNED'
-    | 'AD_NOT_VERIFIED';
+    | 'AD_NOT_VERIFIED'
+    | 'UNAUTHORIZED_ADMIN';
   errorMessage?: string;
 }
 

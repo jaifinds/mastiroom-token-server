@@ -1,6 +1,12 @@
 export type MicPermissionState = 'undetermined' | 'granted' | 'denied' | 'blocked';
 
-export type VoiceConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+export type VoiceConnectionState =
+  | 'idle'
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'error';
 
 export interface VoiceRoomState {
   connectionState: VoiceConnectionState;

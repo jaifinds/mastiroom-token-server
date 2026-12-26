@@ -408,7 +408,7 @@ describe('Zero Mock / Zero Bot Production Service Container', () => {
     );
 
     const consent = await svc.requestConsentIfRequired();
-    expect(consent.status).toBe('declined');
+    expect(consent.status).toBe('not_required');
     expect(consent.canRequestPersonalizedAds).toBe(false);
 
     // Calling preload again while in-flight must reuse the single promise (no duplicate SDK load)

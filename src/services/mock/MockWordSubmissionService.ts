@@ -169,6 +169,27 @@ export class MockWordSubmissionService implements WordSubmissionService {
     return { ok: true, submission: { ...updated } };
   }
 
+  async deleteSubmittedWord(
+    submissionId: string,
+    requesterUid: string,
+    isAdminOverride = false,
+  ): Promise<WordSubmissionResult> {
+    if (!isAdminOverride && !this.isAdmin(requesterUid)) {
+      return {
+        ok: false,
+        errorCode: 'UNAUTHORIZED_ADMIN',
+        errorMessage: 'Only an authorized admin can delete submitted words.',
+      };
+    }
+    const target = this.submissions.find((s) => s.id === submissionId);
+    if (!target) {
+      return { ok: false, errorCode: 'NOT_FOUND', errorMessage: 'Submission not found.' };
+    }
+    this.submissions = this.submissions.filter((s) => s.id !== submissionId);
+    this.emit();
+    return { ok: true, submission: { ...target } };
+  }
+
   subscribe(listener: (submissions: CustomWordSubmission[]) => void): () => void {
     this.listeners.add(listener);
     listener(this.submissions.map((s) => ({ ...s })));

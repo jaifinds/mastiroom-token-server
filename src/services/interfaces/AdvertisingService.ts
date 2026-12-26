@@ -1,5 +1,6 @@
 import type {
   AdConsentState,
+  AdDiagnosticsSnapshot,
   AdUnitConfig,
   InterstitialAdResult,
   RewardedAdResult,
@@ -14,6 +15,8 @@ export type RewardedAdOutcomeHint = 'rewarded' | 'dismissed' | 'no_ad';
 export interface AdvertisingService {
   getAdUnitConfig(): AdUnitConfig;
   getConsentState(): AdConsentState;
+  getDiagnostics?(): AdDiagnosticsSnapshot;
+  reportBannerStatus?(status: 'loaded' | 'error', error?: string): void;
   requestConsentIfRequired(): Promise<AdConsentState>;
   preloadRewardedAd?(): Promise<void>;
   showRewardedAd(

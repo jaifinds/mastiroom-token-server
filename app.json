@@ -3,6 +3,14 @@
     "name": "MastiRoom",
     "slug": "spyvoice",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/0e3ca23e-9750-47ec-ac06-affc3a6b106f",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
     "orientation": "portrait",
     "icon": "./assets/images/app_logo.png",
     "userInterfaceStyle": "light",

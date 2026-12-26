@@ -224,6 +224,14 @@ function buildLiveKitDriver(): LiveKitClientDriver {
         options.onActiveSpeakersChanged(speakers.map((s) => s.identity));
       });
 
+      room.on(lk.RoomEvent.Reconnecting, () => {
+        options.onReconnecting?.();
+      });
+
+      room.on(lk.RoomEvent.Reconnected, () => {
+        options.onReconnected?.();
+      });
+
       room.on(lk.RoomEvent.Disconnected, () => {
         stopAudioPolling();
         options.onAudioLevelChanged?.(0);
@@ -321,6 +329,7 @@ function buildAdMobDriver(): AdMobClientDriver {
   const mobileAdsFactory = admob.MobileAds ?? admob.default;
 
   let initPromise: Promise<void> | null = null;
+  let sdkInitialized = false;
   let preloadedRewarded: AdMobMod.RewardedAd | null = null;
   let preloadedCacheKey: string | null = null;
   let preloadPromise: Promise<boolean> | null = null;
@@ -335,9 +344,12 @@ function buildAdMobDriver(): AdMobClientDriver {
     if (!initPromise) {
       initPromise = mobileAdsFactory()
         .initialize()
-        .then(() => undefined)
+        .then(() => {
+          sdkInitialized = true;
+        })
         .catch((err) => {
           initPromise = null;
+          sdkInitialized = false;
           throw err;
         });
     }
@@ -464,25 +476,43 @@ function buildAdMobDriver(): AdMobClientDriver {
   };
 
   return {
+    isInitialized: () => sdkInitialized,
+    getLastError: () => lastLoadError || null,
     requestUmpConsent: async (): Promise<AdConsentState> => {
       await ensureInitialized();
-      const info = await admob.AdsConsent.gatherConsent({ tagForUnderAgeOfConsent: false });
-      const choices = await admob.AdsConsent.getUserChoices().catch(() => null);
-      const obtained =
-        info.status === admob.AdsConsentStatus.OBTAINED ||
-        info.status === admob.AdsConsentStatus.NOT_REQUIRED;
-      const canPersonalize =
-        info.status === admob.AdsConsentStatus.NOT_REQUIRED ||
-        Boolean(choices?.selectPersonalisedAds ?? info.canRequestAds);
-
-      return {
-        status: obtained
-          ? info.status === admob.AdsConsentStatus.NOT_REQUIRED
-            ? 'not_required'
-            : 'obtained'
-          : 'declined',
-        canRequestPersonalizedAds: canPersonalize,
-      };
+      try {
+        const info = await admob.AdsConsent.gatherConsent({ tagForUnderAgeOfConsent: false });
+        const choices = await admob.AdsConsent.getUserChoices().catch(() => null);
+        if (info.status === admob.AdsConsentStatus.NOT_REQUIRED) {
+          return {
+            status: 'not_required',
+            canRequestPersonalizedAds: Boolean(choices?.selectPersonalisedAds ?? info.canRequestAds ?? true),
+          };
+        }
+        if (info.status === admob.AdsConsentStatus.OBTAINED) {
+          return {
+            status: 'obtained',
+            canRequestPersonalizedAds: Boolean(choices?.selectPersonalisedAds ?? info.canRequestAds),
+          };
+        }
+        if (info.status === admob.AdsConsentStatus.UNKNOWN) {
+          return {
+            status: 'unknown',
+            canRequestPersonalizedAds: false,
+          };
+        }
+        return {
+          status: 'declined',
+          canRequestPersonalizedAds: false,
+        };
+      } catch (err) {
+        // Non-blocking fallback for India / non-EEA regions or missing UMP form
+        console.warn('[MastiRoom UMP] Falling back to non-personalized ads:', err);
+        return {
+          status: 'not_required',
+          canRequestPersonalizedAds: false,
+        };
+      }
     },
     preloadRewarded,
     showRewarded: async ({ adUnitId, nonPersonalizedOnly }) => {

@@ -1,4 +1,4 @@
-import type { PlayerProfile, ProfileUpdateInput, XpAwardResult } from '@/types';
+import type { AdminOverrideInput, PlayerProfile, ProfileUpdateInput, XpAwardResult } from '@/types';
 
 /**
  * Contract for authentication, profile management & authoritative EXP progression
@@ -9,6 +9,7 @@ export interface AuthenticationService {
   signInWithGoogle(): Promise<PlayerProfile>;
   signInWithPhoneOtp(phone: string, otp: string): Promise<PlayerProfile>;
   getCurrentPlayer(): PlayerProfile | null;
+  getIdToken?(): Promise<string | null>;
   restoreSession?(): Promise<PlayerProfile | null>;
   subscribe(listener: (player: PlayerProfile | null) => void): () => void;
   updateProfile(patch: ProfileUpdateInput): Promise<{
@@ -17,6 +18,10 @@ export interface AuthenticationService {
     errorMessage?: string;
   }>;
   awardXp(idempotencyKey: string, amount: number, reason: string): Promise<XpAwardResult>;
+  adminOverrideProfile?(
+    patch: AdminOverrideInput,
+    isAdminVerified: boolean,
+  ): Promise<{ ok: boolean; profile?: PlayerProfile; errorMessage?: string }>;
   pickAvatarImageHook(): Promise<{
     ok: boolean;
     uri?: string;

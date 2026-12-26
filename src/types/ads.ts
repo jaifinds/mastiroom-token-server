@@ -24,3 +24,17 @@ export interface AdConsentState {
   status: ConsentStatus;
   canRequestPersonalizedAds: boolean;
 }
+
+export interface AdDiagnosticsSnapshot {
+  sdkInitialized: boolean;
+  consentStatus: ConsentStatus;
+  usingNonPersonalizedFallback: boolean;
+  rewardedState: 'idle' | 'loading' | 'ready' | 'showing' | 'error';
+  rewardedLastError: string | null;
+  bannerState: 'idle' | 'loaded' | 'error';
+  bannerLastError: string | null;
+  lastAttemptAt: number | null;
+  androidAppId: string;
+  bannerUnitId: string;
+  rewardedUnitId: string;
+}

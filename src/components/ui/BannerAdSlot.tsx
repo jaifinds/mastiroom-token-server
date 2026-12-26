@@ -65,9 +65,15 @@ export function BannerAdSlot({ unitId, isTestMode }: BannerAdSlotProps) {
           }}
           onAdLoaded={() => {
             retryCountRef.current = 0;
+            services.ads.reportBannerStatus?.('loaded');
           }}
           onAdFailedToLoad={(err) => {
             console.warn('[MastiRoom Banner]', err);
+            const code =
+              err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+                ? err.code
+                : 'Banner load failed';
+            services.ads.reportBannerStatus?.('error', code);
             setLoadFailed(true);
             if (retryCountRef.current < 2) {
               const delayMs = retryCountRef.current === 0 ? 15_000 : 45_000;

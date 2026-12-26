@@ -15,6 +15,9 @@ export interface PlayerProfile {
   rankPoints: number;
   xp: number;
   level: number;
+  wins?: number;
+  matchesPlayed?: number;
+  lastAdminOverrideAt?: number | null;
   dob: string | null; // YYYY-MM-DD
   gender: GenderOption | null;
   customGender: string | null;
@@ -23,6 +26,15 @@ export interface PlayerProfile {
   phone: string | null;
   profileComplete: boolean;
   isGuest: boolean;
+}
+
+export interface AdminOverrideInput {
+  level?: number;
+  xp?: number;
+  rank?: RankTier;
+  rankPoints?: number;
+  wins?: number;
+  matchesPlayed?: number;
 }
 
 export interface ProfileUpdateInput {

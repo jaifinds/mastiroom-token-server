@@ -39,7 +39,7 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
   private readonly strictProduction: boolean;
 
   private state: VoiceRoomState = {
-    connectionState: 'disconnected',
+    connectionState: 'idle',
     micPermission: 'undetermined',
     isMicEnabled: false,
     isSpeakerEnabled: true,
@@ -238,6 +238,22 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
           this.state = { ...this.state, audioLevel: Math.max(0, Math.min(1, level)) };
           this.emit();
         },
+        onReconnecting: () => {
+          this.state = {
+            ...this.state,
+            connectionState: 'reconnecting',
+            errorMessage: 'Reconnecting voice...',
+          };
+          this.emit();
+        },
+        onReconnected: () => {
+          this.state = {
+            ...this.state,
+            connectionState: 'connected',
+            errorMessage: null,
+          };
+          this.emit();
+        },
         onDisconnected: () => {
           this.state = {
             ...this.state,
@@ -300,9 +316,10 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
     }
     this.state = {
       ...this.state,
-      connectionState: 'disconnected',
+      connectionState: 'idle',
       isMicEnabled: false,
       speakingPlayerIds: [],
+      audioLevel: 0,
       errorMessage: null,
     };
     this.emit();

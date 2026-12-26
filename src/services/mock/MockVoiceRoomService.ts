@@ -8,7 +8,7 @@ import type { MicPermissionState, VoiceRoomState } from '@/types';
  */
 export class MockVoiceRoomService implements VoiceRoomService {
   private state: VoiceRoomState = {
-    connectionState: 'disconnected',
+    connectionState: 'idle',
     micPermission: 'undetermined',
     isMicEnabled: false,
     isSpeakerEnabled: true,
@@ -158,7 +158,7 @@ export class MockVoiceRoomService implements VoiceRoomService {
     this.isDiscussionActive = false;
     this.state = {
       ...this.state,
-      connectionState: 'disconnected',
+      connectionState: 'idle',
       isMicEnabled: false,
       speakingPlayerIds: [],
       errorMessage: null,

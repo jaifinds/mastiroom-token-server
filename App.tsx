@@ -1,10 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, BackHandler, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Pressable, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { isAdminUser } from '@/config';
-import { useDailyTasks, useFriends, useGameController, useHangoutRooms, useWallet } from '@/hooks';
+import {
+  useDailyTasks,
+  useFriends,
+  useGameController,
+  useHangoutRooms,
+  useOtaUpdates,
+  useWallet,
+} from '@/hooks';
 import { HangoutRoomScreen } from '@/screens/HangoutRoomScreen';
 import { HomeScreen } from '@/screens/HomeScreen';
 import { LoginScreen } from '@/screens/LoginScreen';
@@ -57,6 +64,7 @@ function SpyVoiceApp() {
   const [adminWelcomeDismissed, setAdminWelcomeDismissed] = useState(false);
 
   const isAdmin = isAdminUser(player);
+  const ota = useOtaUpdates();
 
   useEffect(() => {
     let active = true;
@@ -640,10 +648,40 @@ function SpyVoiceApp() {
         <AdminConsoleModal
           visible={adminConsoleVisible}
           player={player}
+          walletBalance={walletState.wallet.balance}
           isAdmin={isAdmin}
+          ota={ota}
           onClose={() => setAdminConsoleVisible(false)}
           onLiveWordsChanged={syncLiveWordsIntoEngine}
+          onTestAdRewards={() => setOpenEconomyTrigger((n) => n + 1)}
         />
+      ) : null}
+      {ota.updateReady ? (
+        <Pressable
+          onPress={() => {
+            void ota.applyUpdate();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Restart app to apply downloaded update"
+          style={{
+            position: 'absolute',
+            top: 46,
+            left: 16,
+            right: 16,
+            backgroundColor: '#0F172A',
+            borderRadius: 999,
+            paddingHorizontal: 16,
+            paddingVertical: 10,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: 1,
+            borderColor: '#38BDF8',
+          }}
+        >
+          <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' }}>
+            New update downloaded — tap to restart
+          </Text>
+        </Pressable>
       ) : null}
       <WelcomeScreenModal
         visible={showWelcomeScreen}

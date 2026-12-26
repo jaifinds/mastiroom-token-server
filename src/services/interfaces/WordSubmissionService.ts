@@ -32,6 +32,11 @@ export interface WordSubmissionService {
     requesterUid: string,
     isAdminOverride?: boolean,
   ): Promise<WordSubmissionResult>;
+  deleteSubmittedWord?(
+    submissionId: string,
+    requesterUid: string,
+    isAdminOverride?: boolean,
+  ): Promise<WordSubmissionResult>;
   hydrateSubmissions?(requesterUid: string, isAdmin?: boolean): Promise<CustomWordSubmission[]>;
   hydrateLiveWords?(): Promise<WordPair[]>;
   subscribe(listener: (submissions: CustomWordSubmission[]) => void): () => void;

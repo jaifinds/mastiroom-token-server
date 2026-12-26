@@ -31,6 +31,11 @@ export interface CoinEconomyService {
     penalty?: number,
   ): Promise<EconomyResult>;
   creditMatchReward(roundKey: string, amount: number, description: string): Promise<EconomyResult>;
+  adminSetBalance?(
+    newBalance: number,
+    isAdminVerified: boolean,
+    note?: string,
+  ): Promise<EconomyResult>;
   purchaseCosmetic(itemId: string): Promise<EconomyResult>;
   equipCosmetic(itemId: string): Promise<EconomyResult>;
 }

@@ -344,6 +344,39 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
     return this.recordTransaction(`match_reward:${roundKey}`, 'match_reward', amount, description);
   }
 
+  async adminSetBalance(
+    newBalance: number,
+    isAdminVerified: boolean,
+    note = 'Admin God Mode override',
+  ): Promise<EconomyResult> {
+    if (!isAdminVerified) {
+      return {
+        ok: false,
+        errorCode: 'UNAUTHORIZED_ADMIN',
+        errorMessage: 'Admin privileges required.',
+      };
+    }
+    const clamped = Math.max(0, Math.floor(Number.isFinite(newBalance) ? newBalance : 0));
+    const delta = clamped - this.wallet.balance;
+    const tx: CoinTransaction = {
+      id: `tx-admin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      idempotencyKey: `admin_override:${Date.now()}:${clamped}`,
+      kind: 'admin_override',
+      amount: delta,
+      balanceAfter: clamped,
+      description: note,
+      createdAt: Date.now(),
+    };
+    this.wallet = {
+      ...this.wallet,
+      balance: clamped,
+      transactions: [tx, ...this.wallet.transactions.slice(0, 29)],
+    };
+    await this.persist().catch(() => undefined);
+    this.emit();
+    return { ok: true, data: this.cloneWallet() };
+  }
+
   async purchaseCosmetic(itemId: string): Promise<EconomyResult> {
     const item = COSMETIC_CATALOG.find((c) => c.id === itemId);
     if (!item) {

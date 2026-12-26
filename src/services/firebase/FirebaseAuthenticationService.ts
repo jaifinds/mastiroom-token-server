@@ -7,7 +7,7 @@ import {
   loadPersistedSession,
   savePersistedSession,
 } from '@/services/storage/sessionStorage';
-import type { PlayerProfile, ProfileUpdateInput, XpAwardResult } from '@/types';
+import type { AdminOverrideInput, PlayerProfile, ProfileUpdateInput, XpAwardResult } from '@/types';
 import type { FirebaseClientBundle } from './firebaseTypes';
 
 /**
@@ -61,6 +61,8 @@ export class FirebaseAuthenticationService implements AuthenticationService {
       rankPoints: profile.rankPoints,
       xp: profile.xp,
       level: profile.level,
+      wins: profile.wins ?? 0,
+      matchesPlayed: profile.matchesPlayed ?? 0,
       age: computeAgeFromDob(profile.dob),
       gender: profile.gender === 'custom' ? profile.customGender : profile.gender,
     });
@@ -73,6 +75,7 @@ export class FirebaseAuthenticationService implements AuthenticationService {
       phone: profile.phone,
       authProvider: profile.authProvider,
       isGuest: profile.isGuest,
+      lastAdminOverrideAt: profile.lastAdminOverrideAt ?? null,
       processedXpKeys: Array.from(this.processedXpKeys).slice(-100),
     });
   }
@@ -124,6 +127,10 @@ export class FirebaseAuthenticationService implements AuthenticationService {
       rankPoints: typeof pubDoc?.rankPoints === 'number' ? pubDoc.rankPoints : 0,
       xp: progress.totalXp,
       level: progress.level,
+      wins: typeof pubDoc?.wins === 'number' ? pubDoc.wins : 0,
+      matchesPlayed: typeof pubDoc?.matchesPlayed === 'number' ? pubDoc.matchesPlayed : 0,
+      lastAdminOverrideAt:
+        typeof privDoc?.lastAdminOverrideAt === 'number' ? privDoc.lastAdminOverrideAt : null,
       dob,
       gender: isStandardGender ? rawGender : rawGender ? 'custom' : null,
       customGender: isStandardGender ? null : rawGender,
@@ -272,6 +279,14 @@ export class FirebaseAuthenticationService implements AuthenticationService {
     return this.currentPlayer ? { ...this.currentPlayer } : null;
   }
 
+  async getIdToken(): Promise<string | null> {
+    try {
+      return await this.fb.auth.getIdToken();
+    } catch {
+      return null;
+    }
+  }
+
   subscribe(listener: (player: PlayerProfile | null) => void): () => void {
     this.listeners.add(listener);
     listener(this.getCurrentPlayer());
@@ -399,6 +414,56 @@ export class FirebaseAuthenticationService implements AuthenticationService {
       previousLevel,
       newLevel: progress.level,
     };
+  }
+
+  async adminOverrideProfile(
+    patch: AdminOverrideInput,
+    isAdminVerified: boolean,
+  ): Promise<{ ok: boolean; profile?: PlayerProfile; errorMessage?: string }> {
+    if (!isAdminVerified) {
+      return { ok: false, errorMessage: 'Admin privileges required.' };
+    }
+    if (!this.currentPlayer) {
+      return { ok: false, errorMessage: 'Sign in first.' };
+    }
+    const base = this.currentPlayer;
+    const nextXp =
+      patch.xp !== undefined ? Math.max(0, Math.floor(patch.xp)) : base.xp;
+    const computedLevel = computeLevelProgress(nextXp).level;
+    const overrideTs = Date.now();
+    const updated: PlayerProfile = {
+      ...base,
+      xp: nextXp,
+      level: patch.level !== undefined ? Math.max(1, Math.floor(patch.level)) : computedLevel,
+      rank: patch.rank ?? base.rank,
+      rankPoints:
+        patch.rankPoints !== undefined
+          ? Math.max(0, Math.floor(patch.rankPoints))
+          : base.rankPoints,
+      wins: patch.wins !== undefined ? Math.max(0, Math.floor(patch.wins)) : (base.wins ?? 0),
+      matchesPlayed:
+        patch.matchesPlayed !== undefined
+          ? Math.max(0, Math.floor(patch.matchesPlayed))
+          : (base.matchesPlayed ?? 0),
+      lastAdminOverrideAt: overrideTs,
+    };
+
+    await Promise.all([
+      this.fb.firestore.setDoc(`public_profiles/${updated.id}`, this.buildPublicDoc(updated), true),
+      this.fb.firestore.setDoc(
+        `users_private/${updated.id}`,
+        {
+          ...this.buildPrivateDoc(updated),
+          lastAdminOverrideAt: overrideTs,
+        },
+        true,
+      ),
+    ]);
+
+    this.currentPlayer = updated;
+    void savePersistedSession(updated);
+    this.emit();
+    return { ok: true, profile: { ...updated } };
   }
 
   async pickAvatarImageHook(): Promise<{ ok: boolean; uri?: string; message: string }> {

@@ -6,7 +6,7 @@ import {
   loadPersistedSession,
   savePersistedSession,
 } from '@/services/storage/sessionStorage';
-import type { PlayerProfile, ProfileUpdateInput, XpAwardResult } from '@/types';
+import type { AdminOverrideInput, PlayerProfile, ProfileUpdateInput, XpAwardResult } from '@/types';
 
 /**
  * Offline Mock AuthenticationService supporting Guest, Google & Phone/OTP flows,
@@ -262,6 +262,43 @@ export class MockAuthenticationService implements AuthenticationService {
       previousLevel,
       newLevel: progress.level,
     };
+  }
+
+  async adminOverrideProfile(
+    patch: AdminOverrideInput,
+    isAdminVerified: boolean,
+  ): Promise<{ ok: boolean; profile?: PlayerProfile; errorMessage?: string }> {
+    if (!isAdminVerified) {
+      return { ok: false, errorMessage: 'Admin privileges required.' };
+    }
+    if (!this.currentPlayer) {
+      return { ok: false, errorMessage: 'Sign in first.' };
+    }
+    const base = this.currentPlayer;
+    const nextXp =
+      patch.xp !== undefined ? Math.max(0, Math.floor(patch.xp)) : base.xp;
+    const computedLevel = computeLevelProgress(nextXp).level;
+    const updated: PlayerProfile = {
+      ...base,
+      xp: nextXp,
+      level: patch.level !== undefined ? Math.max(1, Math.floor(patch.level)) : computedLevel,
+      rank: patch.rank ?? base.rank,
+      rankPoints:
+        patch.rankPoints !== undefined
+          ? Math.max(0, Math.floor(patch.rankPoints))
+          : base.rankPoints,
+      wins: patch.wins !== undefined ? Math.max(0, Math.floor(patch.wins)) : (base.wins ?? 0),
+      matchesPlayed:
+        patch.matchesPlayed !== undefined
+          ? Math.max(0, Math.floor(patch.matchesPlayed))
+          : (base.matchesPlayed ?? 0),
+      lastAdminOverrideAt: Date.now(),
+    };
+    this.currentPlayer = updated;
+    this.savedProfile = { ...updated };
+    void savePersistedSession(updated);
+    this.emit();
+    return { ok: true, profile: { ...updated } };
   }
 
   /**

@@ -1,22 +1,30 @@
+import { ENV_CONFIG } from '@/config';
 import { AD_UNITS } from '@/constants';
 import type { AdvertisingService, RewardedAdOutcomeHint } from '@/services/interfaces';
 import { AD_MESSAGES } from '@/services/mock';
 import type {
   AdConsentState,
+  AdDiagnosticsSnapshot,
   AdUnitConfig,
   InterstitialAdResult,
   RewardedAdResult,
 } from '@/types';
 import type { AdMobClientDriver } from './admobTypes';
 
+const BACKOFF_DELAYS_MS = [2_000, 6_000, 18_000] as const;
+
 /**
  * Production-ready Google AdMob + UMP Consent adapter.
  *
  * STRICT AD RULES:
  * - Reads `AD_UNITS` from `src/constants/adUnits.ts` (`__DEV__` uses official Google TEST IDs).
- * - Preloads rewarded ads after UMP consent and after every ad closes so watching is snappy.
- * - Fires `onRewardedEarned` ONLY on verified completion; returns `0` coins with exact
- *   user-facing errors on early cancel, no fill, or network/SDK errors.
+ * - Non-blocking UMP consent: in India/non-EEA (NOT_REQUIRED, UNKNOWN, or unavailable),
+ *   Mobile Ads STILL initializes and gracefully falls back to `requestNonPersonalizedAdsOnly: true`.
+ * - Preloads rewarded ads with exponential backoff (2s, 6s, 18s), on foreground resume,
+ *   and after every ad closes.
+ * - Fires `onRewardedEarned` ONLY on verified completion; returns `0` coins with calm
+ *   user-facing copy on early cancel, no fill, or network/SDK errors.
+ * - Exposes live diagnostics for the Admin Health panel (`getDiagnostics`, `reportBannerStatus`).
  * - When `strictProduction` is true, NEVER falls back to MockAdvertisingService.
  */
 export class AdMobAdvertisingService implements AdvertisingService {
@@ -27,8 +35,16 @@ export class AdMobAdvertisingService implements AdvertisingService {
     status: 'unknown',
     canRequestPersonalizedAds: false,
   };
+  private sdkInitialized = false;
+  private rewardedState: AdDiagnosticsSnapshot['rewardedState'] = 'idle';
+  private rewardedLastError: string | null = null;
+  private bannerState: AdDiagnosticsSnapshot['bannerState'] = 'idle';
+  private bannerLastError: string | null = null;
+  private lastAttemptAt: number | null = null;
   private isShowing = false;
   private preloadInFlight: Promise<void> | null = null;
+  private retryAttempt = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     driver: AdMobClientDriver | null,
@@ -40,6 +56,25 @@ export class AdMobAdvertisingService implements AdvertisingService {
     this.strictProduction = strictProduction;
   }
 
+  private clearRetryTimer(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  private scheduleBackoffRetry(): void {
+    if (process.env.NODE_ENV === 'test' || !this.driver?.preloadRewarded) return;
+    if (this.retryAttempt >= BACKOFF_DELAYS_MS.length) return;
+    const delayMs = BACKOFF_DELAYS_MS[this.retryAttempt];
+    this.retryAttempt += 1;
+    this.clearRetryTimer();
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.preloadRewardedAd();
+    }, delayMs);
+  }
+
   getAdUnitConfig(): AdUnitConfig {
     return { ...AD_UNITS };
   }
@@ -48,11 +83,32 @@ export class AdMobAdvertisingService implements AdvertisingService {
     return { ...this.consentState };
   }
 
+  getDiagnostics(): AdDiagnosticsSnapshot {
+    return {
+      sdkInitialized: this.sdkInitialized || Boolean(this.driver?.isInitialized?.()),
+      consentStatus: this.consentState.status,
+      usingNonPersonalizedFallback: !this.consentState.canRequestPersonalizedAds,
+      rewardedState: this.rewardedState,
+      rewardedLastError: this.rewardedLastError ?? this.driver?.getLastError?.() ?? null,
+      bannerState: this.bannerState,
+      bannerLastError: this.bannerLastError,
+      lastAttemptAt: this.lastAttemptAt,
+      androidAppId: ENV_CONFIG.admob.androidAppId,
+      bannerUnitId: AD_UNITS.bannerUnitId,
+      rewardedUnitId: AD_UNITS.rewardedUnitId,
+    };
+  }
+
+  reportBannerStatus(status: 'loaded' | 'error', error?: string): void {
+    this.bannerState = status;
+    this.bannerLastError = status === 'error' ? (error?.slice(0, 120) || 'Banner load failed') : null;
+  }
+
   async requestConsentIfRequired(): Promise<AdConsentState> {
     if (!this.driver) {
       if (this.strictProduction || !this.fallback) {
         this.consentState = {
-          status: 'declined',
+          status: 'not_required',
           canRequestPersonalizedAds: false,
         };
         return this.getConsentState();
@@ -61,14 +117,17 @@ export class AdMobAdvertisingService implements AdvertisingService {
       return this.getConsentState();
     }
     try {
-      this.consentState = await this.driver.requestUmpConsent();
+      const next = await this.driver.requestUmpConsent();
+      this.consentState = next;
+      this.sdkInitialized = true;
     } catch {
+      // Non-blocking fallback for India / non-EEA regions or offline UMP check
       this.consentState = {
-        status: 'declined',
+        status: 'not_required',
         canRequestPersonalizedAds: false,
       };
     } finally {
-      // Always preload rewarded ad after consent settles (non-personalized if consent declined/unavailable)
+      // Always preload rewarded ad (non-personalized fallback if personalized consent is off)
       void this.preloadRewardedAd();
     }
     return this.getConsentState();
@@ -77,14 +136,36 @@ export class AdMobAdvertisingService implements AdvertisingService {
   async preloadRewardedAd(): Promise<void> {
     if (!this.driver?.preloadRewarded) return;
     if (this.preloadInFlight) return this.preloadInFlight;
+
+    this.clearRetryTimer();
+    this.lastAttemptAt = Date.now();
+    this.rewardedState = 'loading';
+
     this.preloadInFlight = (async () => {
       try {
-        await this.driver?.preloadRewarded?.({
+        const ok = await this.driver!.preloadRewarded!({
           adUnitId: AD_UNITS.rewardedUnitId,
           nonPersonalizedOnly: !this.consentState.canRequestPersonalizedAds,
         });
-      } catch {
-        // Preload failure is surfaced verbatim when user taps Watch Ad
+        if (this.driver?.isInitialized?.()) {
+          this.sdkInitialized = true;
+        }
+        if (ok) {
+          this.sdkInitialized = true;
+          this.rewardedState = 'ready';
+          this.rewardedLastError = null;
+          this.retryAttempt = 0;
+        } else {
+          this.rewardedState = 'error';
+          this.rewardedLastError =
+            this.driver?.getLastError?.() || 'No ad available right now. Please try again in a moment.';
+          this.scheduleBackoffRetry();
+        }
+      } catch (err) {
+        this.rewardedState = 'error';
+        this.rewardedLastError =
+          err instanceof Error ? err.message : 'Unable to load an ad right now.';
+        this.scheduleBackoffRetry();
       } finally {
         this.preloadInFlight = null;
       }
@@ -102,12 +183,14 @@ export class AdMobAdvertisingService implements AdvertisingService {
   ): Promise<RewardedAdResult> {
     if (!this.driver) {
       if (this.strictProduction || !this.fallback) {
+        this.rewardedState = 'error';
+        this.rewardedLastError = 'Ads SDK unavailable in this build';
         return {
           status: 'error',
           rewardCoins: 0,
           rewardToken: null,
           rewardId: null,
-          errorMessage: 'Ads SDK is unavailable in this build. Please try again later.',
+          errorMessage: 'Ads are temporarily unavailable right now. Please try again later.',
         };
       }
       return this.fallback.showRewardedAd(expectedCoins, options);
@@ -122,7 +205,11 @@ export class AdMobAdvertisingService implements AdvertisingService {
       };
     }
 
+    this.clearRetryTimer();
+    this.retryAttempt = 0;
     this.isShowing = true;
+    this.lastAttemptAt = Date.now();
+    this.rewardedState = 'showing';
     try {
       const consent =
         this.consentState.status === 'unknown'
@@ -135,6 +222,8 @@ export class AdMobAdvertisingService implements AdvertisingService {
       });
 
       if (result.status === 'no_ad' || result.status === 'error') {
+        this.rewardedState = 'error';
+        this.rewardedLastError = result.errorMessage ?? AD_MESSAGES.noAdFound;
         return {
           status: result.status,
           rewardCoins: 0,
@@ -145,6 +234,8 @@ export class AdMobAdvertisingService implements AdvertisingService {
       }
 
       if (result.status === 'dismissed' || !result.rewardId) {
+        this.rewardedState = 'idle';
+        this.rewardedLastError = null;
         return {
           status: 'dismissed',
           rewardCoins: 0,
@@ -154,6 +245,8 @@ export class AdMobAdvertisingService implements AdvertisingService {
         };
       }
 
+      this.rewardedState = 'idle';
+      this.rewardedLastError = null;
       options?.onRewardedEarned?.(result.rewardId, expectedCoins);
       return {
         status: 'rewarded',
@@ -162,12 +255,15 @@ export class AdMobAdvertisingService implements AdvertisingService {
         rewardId: result.rewardId,
       };
     } catch (err) {
+      this.rewardedState = 'error';
+      const msg = err instanceof Error ? err.message : AD_MESSAGES.noAdFound;
+      this.rewardedLastError = msg;
       return {
         status: 'no_ad',
         rewardCoins: 0,
         rewardToken: null,
         rewardId: null,
-        errorMessage: err instanceof Error ? err.message : AD_MESSAGES.noAdFound,
+        errorMessage: msg,
       };
     } finally {
       this.isShowing = false;

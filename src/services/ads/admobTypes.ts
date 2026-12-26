@@ -11,6 +11,8 @@ export interface AdMobRewardedShowResult {
 }
 
 export interface AdMobClientDriver {
+  isInitialized?(): boolean;
+  getLastError?(): string | null;
   requestUmpConsent(): Promise<AdConsentState>;
   preloadRewarded?(options: {
     adUnitId: string;
