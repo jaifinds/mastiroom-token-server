@@ -34,6 +34,10 @@ import type {
 
 import HUB_HEADER_BG from '../../assets/images/hub_header_bg.jpg';
 import HERO_SPY_BANNER from '../../assets/images/hero_whos_the_spy.jpg';
+import TRICKSTERS_LOUNGE_BG from '../../assets/images/tricksters_lounge_bg.jpg';
+import TC_CARD_SUN from '../../assets/images/tc_card_sun.jpg';
+import TC_CARD_MOON from '../../assets/images/tc_card_moon.jpg';
+import TC_CARD_STAR from '../../assets/images/tc_card_star.jpg';
 
 interface HomeScreenProps {
   player: PlayerProfile;
@@ -407,10 +411,11 @@ export function HomeScreen({
                 { opacity: isJoining ? 0.7 : pressed ? 0.94 : 1 },
               ]}
             >
+              <Image source={TRICKSTERS_LOUNGE_BG} style={styles.bannerImg} resizeMode="cover" />
               <LinearGradient
-                colors={['#2A1E17', '#5C3A21', '#1A110C']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
+                colors={['rgba(15,33,46,0.88)', 'rgba(15,33,46,0.42)', 'rgba(15,33,46,0.22)']}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
                 style={StyleSheet.absoluteFill}
               />
               <View style={styles.tavernCardRow}>
@@ -423,15 +428,21 @@ export function HomeScreen({
                   <Text style={styles.tavernSub}>{trickstersGame.subtitle}</Text>
                 </View>
                 <View style={styles.tavernMiniCards}>
-                  <View style={[styles.miniCard, { backgroundColor: '#FDE68A', transform: [{ rotate: '-10deg' }] }]}>
-                    <Ionicons name="sunny" size={16} color="#92400E" />
-                  </View>
-                  <View style={[styles.miniCard, { backgroundColor: '#DBEAFE', marginLeft: -10, transform: [{ rotate: '4deg' }] }]}>
-                    <Ionicons name="moon" size={16} color="#1E3A8A" />
-                  </View>
-                  <View style={[styles.miniCard, { backgroundColor: '#D1FAE5', marginLeft: -10, transform: [{ rotate: '16deg' }] }]}>
-                    <Ionicons name="star" size={16} color="#065F46" />
-                  </View>
+                  <Image
+                    source={TC_CARD_SUN}
+                    style={[styles.miniCardImg, { transform: [{ rotate: '-10deg' }] }]}
+                    resizeMode="cover"
+                  />
+                  <Image
+                    source={TC_CARD_MOON}
+                    style={[styles.miniCardImg, { marginLeft: -12, transform: [{ rotate: '4deg' }] }]}
+                    resizeMode="cover"
+                  />
+                  <Image
+                    source={TC_CARD_STAR}
+                    style={[styles.miniCardImg, { marginLeft: -12, transform: [{ rotate: '16deg' }] }]}
+                    resizeMode="cover"
+                  />
                 </View>
               </View>
             </Pressable>
@@ -959,14 +970,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingRight: 4,
   },
-  miniCard: {
-    width: 34,
-    height: 48,
+  miniCardImg: {
+    width: 38,
+    height: 54,
     borderRadius: 7,
     borderWidth: 1.5,
-    borderColor: '#FFFBEB',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: '#FDE68A',
   },
   bannerImg: {
     ...StyleSheet.absoluteFillObject,

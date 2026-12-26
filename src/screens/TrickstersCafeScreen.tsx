@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   BackHandler,
+  ImageBackground,
   Modal,
   Pressable,
   ScrollView,
@@ -15,17 +16,23 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { BannerAdSlot } from '@/components/ui';
+import { TrickstersAvatarBust } from '@/components/tricksters/TrickstersAvatarBust';
 import { TrickstersCardView } from '@/components/tricksters/TrickstersCardView';
 import { TrickstersDynamiteCard } from '@/components/tricksters/TrickstersDynamiteCard';
 import { TrickstersLeaveModal } from '@/components/tricksters/TrickstersLeaveModal';
 import { TrickstersRulesModal } from '@/components/tricksters/TrickstersRulesModal';
 import { TrickstersSettingsDrawer } from '@/components/tricksters/TrickstersSettingsDrawer';
 import { TrickstersShopDrawer } from '@/components/tricksters/TrickstersShopDrawer';
+import { TrickstersTableReactions } from '@/components/tricksters/TrickstersTableReactions';
 import { TRICKSTERS_CONSTANTS, TRICKSTERS_HATS } from '@/domain/trickstersCafe';
 import { useTrickstersCafe } from '@/hooks/useTrickstersCafe';
 import { services } from '@/services/ServiceContainer';
 import type { PlayerProfile } from '@/types';
 import type { TrickstersPlayerSeat } from '@/types/tricksters';
+
+import LOUNGE_BG from '../../assets/images/tricksters_lounge_bg.jpg';
+import TABLE_TOP_BG from '../../assets/images/tricksters_table_top_bg.jpg';
+import TABLE_POV_BG from '../../assets/images/tricksters_table_pov_bg.jpg';
 
 interface TrickstersCafeScreenProps {
   player: PlayerProfile;
@@ -35,13 +42,25 @@ interface TrickstersCafeScreenProps {
   onOpenEarnCoins: () => void;
 }
 
+const SEAT_FAN_ANGLES = [-12, -6, 0, 6, 12] as const;
+
+function titleCase(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
 /**
- * Tricksters Cafe — warm dark wooden tavern/lounge 4-player bluffing card game
- * implementing the attached flow & rules through Rules Slide 4 (`02:31`).
+ * Full-atmosphere Tricksters Cafe replicating the screen recording's:
+ * - Moody dark teal-slate café lounge (#183244 -> #0F212E) + warm oak round table (#B47451 -> #855138)
+ * - Cyan-neon `Party` & Amber-gold `Start matching` pills + `Mode: Free ⇄` switcher
+ * - Top-down overhead 4-seat circular table matchmaking view (`f_07`)
+ * - First-person POV round table (`f_11`-`f_27`) with rotating amber turn arrow,
+ *   3D flipping fanned Sun/Moon/Star/Magician cards, `Check` stack button,
+ *   circular `Play` & `Question` buttons, Theme card plaque + toast feed,
+ *   3-light green->red dynamite cut & shockwave shake, elevated Spectator camera,
+ *   Settings drawer (`Match again` + `Leave`), and `"Are you sure to leave?"` modal.
  *
- * Uses 100% original copyright-safe tavern crest artwork (zero animal mascots),
- * zero fake/bot players, real Firestore room sync when online, and safe-area padding
- * above the Android 3-button navigation bar.
+ * 100% original copyright-safe Jokoo artwork (zero animalIP / zero WePlay logos),
+ * zero fake/bot players, and preview AdMob test IDs intact.
  */
 export function TrickstersCafeScreen({
   player,
@@ -57,60 +76,22 @@ export function TrickstersCafeScreen({
   const [shopVisible, setShopVisible] = useState(false);
   const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
   const [partyModalVisible, setPartyModalVisible] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const [partyCodeInput, setPartyCodeInput] = useState('');
   const [bulletInput, setBulletInput] = useState('');
   const [secondsLeft, setSecondsLeft] = useState<number>(TRICKSTERS_CONSTANTS.turnDurationSeconds);
+
   const shakeAnim = useRef(new Animated.Value(0)).current;
   const flashAnim = useRef(new Animated.Value(0)).current;
+  const arrowAngleAnim = useRef(new Animated.Value(0)).current;
+  const spectatorZoomAnim = useRef(new Animated.Value(1)).current;
   const lastExplodedStampRef = useRef<number | null>(null);
   const adConfig = services.ads.getAdUnitConfig();
 
-  // Trigger explosion screen shake & flash once per lethal fuse cut
-  useEffect(() => {
-    const exploded = tc.room?.fuseState?.exploded;
-    const stamp = tc.room?.updatedAt ?? null;
-    if (!exploded || !stamp || lastExplodedStampRef.current === stamp) return;
-    lastExplodedStampRef.current = stamp;
-    Animated.parallel([
-      Animated.sequence([
-        Animated.timing(shakeAnim, { toValue: 12, duration: 55, useNativeDriver: true }),
-        Animated.timing(shakeAnim, { toValue: -12, duration: 55, useNativeDriver: true }),
-        Animated.timing(shakeAnim, { toValue: 8, duration: 50, useNativeDriver: true }),
-        Animated.timing(shakeAnim, { toValue: -8, duration: 50, useNativeDriver: true }),
-        Animated.timing(shakeAnim, { toValue: 0, duration: 50, useNativeDriver: true }),
-      ]),
-      Animated.sequence([
-        Animated.timing(flashAnim, { toValue: 0.62, duration: 90, useNativeDriver: true }),
-        Animated.timing(flashAnim, { toValue: 0, duration: 420, useNativeDriver: true }),
-      ]),
-    ]).start();
-  }, [flashAnim, shakeAnim, tc.room?.fuseState?.exploded, tc.room?.updatedAt]);
-
-  // Intercept Android hardware Back while seated at a table -> "Are you sure to leave?"
-  useEffect(() => {
-    if (!tc.room) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      setLeaveConfirmVisible(true);
-      return true;
-    });
-    return () => sub.remove();
-  }, [tc.room]);
-
-  useEffect(() => {
-    const deadline = tc.room?.turnDeadlineMs;
-    if (!deadline) {
-      setSecondsLeft(TRICKSTERS_CONSTANTS.turnDurationSeconds);
-      return;
-    }
-    const tick = () => {
-      setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
-    };
-    tick();
-    const id = setInterval(tick, 500);
-    return () => clearInterval(id);
-  }, [tc.room?.turnDeadlineMs]);
-
   const mySeat = tc.room?.players.find((p) => p.id === player.id) ?? null;
+  const isSpectating = Boolean(
+    tc.room && tc.room.phase !== 'MATCHMAKING' && (mySeat?.isEliminated || mySeat?.isSpectating),
+  );
   const isMyTurn = Boolean(tc.room && tc.room.activeTurnPlayerId === player.id);
   const canQuestion = Boolean(
     tc.room &&
@@ -126,6 +107,73 @@ export function TrickstersCafeScreen({
   const equippedHat =
     TRICKSTERS_HATS.find((h) => h.id === tc.prefs.hatId) ?? TRICKSTERS_HATS[0];
 
+  useEffect(() => {
+    const deadline = tc.room?.turnDeadlineMs;
+    if (!deadline) {
+      setSecondsLeft(TRICKSTERS_CONSTANTS.turnDurationSeconds);
+      return;
+    }
+    const tick = () => {
+      setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+    };
+    tick();
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
+  }, [tc.room?.turnDeadlineMs]);
+
+  // Smoothly rotate amber turn pointer arrow toward the active seat
+  useEffect(() => {
+    if (!tc.room || !tc.room.activeTurnPlayerId) return;
+    const seat = tc.room.players.find((p) => p.id === tc.room!.activeTurnPlayerId);
+    const targetDeg = seat ? seat.seatIndex * 90 - 90 : 0;
+    Animated.spring(arrowAngleAnim, {
+      toValue: targetDeg,
+      friction: 7,
+      tension: 80,
+      useNativeDriver: true,
+    }).start();
+  }, [arrowAngleAnim, tc.room]);
+
+  // Smooth elevated zoom transition when entering Spectator mode
+  useEffect(() => {
+    Animated.spring(spectatorZoomAnim, {
+      toValue: isSpectating ? 0.94 : 1,
+      friction: 8,
+      useNativeDriver: true,
+    }).start();
+  }, [isSpectating, spectatorZoomAnim]);
+
+  // Trigger explosion screen shake & red flash once per lethal fuse cut
+  useEffect(() => {
+    const exploded = tc.room?.fuseState?.exploded;
+    const stamp = tc.room?.updatedAt ?? null;
+    if (!exploded || !stamp || lastExplodedStampRef.current === stamp) return;
+    lastExplodedStampRef.current = stamp;
+    Animated.parallel([
+      Animated.sequence([
+        Animated.timing(shakeAnim, { toValue: 13, duration: 50, useNativeDriver: true }),
+        Animated.timing(shakeAnim, { toValue: -13, duration: 50, useNativeDriver: true }),
+        Animated.timing(shakeAnim, { toValue: 9, duration: 48, useNativeDriver: true }),
+        Animated.timing(shakeAnim, { toValue: -9, duration: 48, useNativeDriver: true }),
+        Animated.timing(shakeAnim, { toValue: 0, duration: 48, useNativeDriver: true }),
+      ]),
+      Animated.sequence([
+        Animated.timing(flashAnim, { toValue: 0.68, duration: 85, useNativeDriver: true }),
+        Animated.timing(flashAnim, { toValue: 0, duration: 450, useNativeDriver: true }),
+      ]),
+    ]).start();
+  }, [flashAnim, shakeAnim, tc.room?.fuseState?.exploded, tc.room?.updatedAt]);
+
+  // Android hardware Back -> "Are you sure to leave?" while seated
+  useEffect(() => {
+    if (!tc.room) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setLeaveConfirmVisible(true);
+      return true;
+    });
+    return () => sub.remove();
+  }, [tc.room]);
+
   const handleLeaveAction = () => {
     if (tc.room) {
       setLeaveConfirmVisible(true);
@@ -139,158 +187,206 @@ export function TrickstersCafeScreen({
     void tc.leaveTable();
   };
 
-  const renderTopBar = (titleText: string) => (
-    <View style={styles.topBar}>
-      <Pressable
-        onPress={tc.room ? () => setSettingsVisible(true) : onExitToHome}
-        accessibilityRole="button"
-        accessibilityLabel={tc.room ? 'Open menu' : 'Back to Home'}
-        style={styles.iconCircle}
-      >
-        <Ionicons
-          name={tc.room ? 'menu' : 'chevron-back'}
-          size={20}
-          color="#FDE68A"
-        />
-      </Pressable>
+  const actionFeedText = tc.room
+    ? (tc.room.phase === 'REVEAL' || tc.room.phase === 'PENALTY_FUSE') && tc.room.revealResult
+      ? `${tc.room.revealResult.penalizedPlayerName}: ${
+          tc.room.revealResult.questionSucceeded
+            ? 'The lie was revealed, accept penalty'
+            : 'Question failed, accept penalty'
+        }`
+      : tc.room.lastPlay
+        ? `${tc.room.lastPlay.playerName} played ${tc.room.lastPlay.count} ${titleCase(tc.room.lastPlay.claimedTheme)} card${tc.room.lastPlay.count > 1 ? 's' : ''}`
+        : null
+    : null;
 
-      <Pressable onPress={onOpenEarnCoins} style={styles.walletPill}>
-        <Ionicons name="star" size={13} color="#FDE047" />
-        <Text style={styles.walletText}>{coinBalance.toLocaleString()} Coins</Text>
-        <View style={styles.walletPlus}>
-          <Ionicons name="add" size={13} color="#451A03" />
-        </View>
-      </Pressable>
+  const tipBannerText = tc.room?.themeCard
+    ? isSpectating
+      ? 'The Magician card is ever-changing and can always be played as a theme card.'
+      : tc.room.lastPlay
+        ? `In round ${titleCase(tc.room.themeCard)}, all the cards you play will be called ${titleCase(tc.room.themeCard)}`
+        : `Waiting for ${tc.room.players.find((p) => p.id === tc.room!.activeTurnPlayerId)?.displayName ?? 'Player'} to lead`
+    : null;
 
-      <View style={styles.topRight}>
-        {tc.room ? (
-          <View style={styles.fuseBadge}>
-            <Ionicons name="flame" size={13} color="#4ADE80" />
-            <Text style={styles.fuseBadgeText}>{myFusesRemaining}/3</Text>
-          </View>
-        ) : (
-          <Text style={styles.topTitleHint} numberOfLines={1}>
-            {titleText}
-          </Text>
-        )}
-        <Pressable onPress={() => setRulesVisible(true)} style={styles.iconCircle} accessibilityLabel="Rules">
-          <Ionicons name="help" size={18} color="#FDE68A" />
-        </Pressable>
-        <Pressable onPress={() => setSettingsVisible(true)} style={styles.iconCircle} accessibilityLabel="Settings">
-          <Ionicons name="settings-outline" size={18} color="#FDE68A" />
-        </Pressable>
-      </View>
-    </View>
-  );
-
-  const renderSeat = (seat: TrickstersPlayerSeat | undefined, index: number) => {
-    const isTurn = Boolean(seat && tc.room?.activeTurnPlayerId === seat.id && tc.room.phase === 'TURN_ACTIVE');
-    const hatMeta = TRICKSTERS_HATS.find((h) => h.id === seat?.hatId) ?? TRICKSTERS_HATS[0];
-    const remaining = seat ? Math.max(0, 3 - seat.fusesCut) : 3;
-
+  const renderOverheadSeat = (seat: TrickstersPlayerSeat | undefined, slotLabel: string) => {
     if (!seat) {
       return (
-        <View key={`empty-${index}`} style={styles.seatCard}>
-          <View style={styles.seatEmptyCircle}>
-            <Ionicons name="person-add-outline" size={18} color="rgba(245,158,11,0.55)" />
+        <View style={styles.emptySeatBubble}>
+          <Ionicons name="person-add-outline" size={16} color="#FDE68A" />
+          <Text style={styles.emptySeatTxt}>{slotLabel}</Text>
+        </View>
+      );
+    }
+    return (
+      <TrickstersAvatarBust
+        name={seat.displayName}
+        hatId={seat.hatId}
+        size="sm"
+        isOwner={seat.isOwner}
+        fusesRemaining={Math.max(0, 3 - seat.fusesCut)}
+      />
+    );
+  };
+
+  const activeBg = !tc.room
+    ? LOUNGE_BG
+    : tc.room.phase === 'MATCHMAKING'
+      ? TABLE_TOP_BG
+      : TABLE_POV_BG;
+
+  const arrowRotate = arrowAngleAnim.interpolate({
+    inputRange: [-180, 360],
+    outputRange: ['-180deg', '360deg'],
+  });
+
+  const renderBody = () => {
+    // 1. OVERHEAD 4-PLAYER MATCHMAKING TABLE (matching f_07)
+    if (tc.room && tc.room.phase === 'MATCHMAKING') {
+      const r = tc.room;
+      return (
+        <View style={styles.matchmakingWrap}>
+          <View style={styles.matchHeaderBadge}>
+            <Text style={styles.matchHeaderTitle}>
+              {r.mode === 'gold' ? 'Gold Mode' : 'Free Mode (Standard)'} Matching
+            </Text>
+            <Text style={styles.matchHeaderSub}>
+              Table {r.roomCode} • {r.players.length}/4 Players
+            </Text>
           </View>
-          <Text style={styles.seatEmptyText}>Open Seat {index + 1}</Text>
+
+          {/* 4 Seats Positioned N / W / E / S Around the Overhead Round Table */}
+          <View style={styles.overheadTableStage}>
+            <View style={styles.overheadNorth}>
+              {renderOverheadSeat(r.players[0], 'Seat 1')}
+            </View>
+            <View style={styles.overheadMiddleRow}>
+              <View style={styles.overheadSide}>
+                {renderOverheadSeat(r.players[1], 'Seat 2')}
+              </View>
+              <View style={styles.overheadCenterPill}>
+                <Text style={styles.modeTagText}>
+                  Mode: {r.mode === 'gold' ? 'Gold' : 'Free'}
+                </Text>
+                <View style={styles.matchingGlowPill}>
+                  <Text style={styles.matchingGlowText}>
+                    {r.players.length < 4 ? 'Matching...' : 'Starting!'}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.overheadSide}>
+                {renderOverheadSeat(r.players[2], 'Seat 3')}
+              </View>
+            </View>
+            <View style={styles.overheadSouth}>
+              {renderOverheadSeat(r.players[3], 'Seat 4')}
+            </View>
+          </View>
+
+          <View style={styles.matchBottomPanel}>
+            <View style={styles.strangerRow}>
+              <Text style={styles.strangerLabel}>Do not match with strangers</Text>
+              <Switch
+                value={tc.noStrangers}
+                onValueChange={tc.setNoStrangers}
+                trackColor={{ false: '#334155', true: '#22D3EE' }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+
+            <View style={styles.matchBtnRow}>
+              <Pressable onPress={handleLeaveAction} style={styles.leavePillSmall}>
+                <Ionicons name="exit-outline" size={16} color="#F8FAFC" />
+                <Text style={styles.leavePillTxt}>Leave</Text>
+              </Pressable>
+              {r.ownerPlayerId === player.id && r.players.length >= TRICKSTERS_CONSTANTS.minPlayersToStart ? (
+                <Pressable onPress={() => void tc.startTableNow()} style={styles.goldGlowOuter}>
+                  <LinearGradient colors={['#FFD54F', '#F59E0B', '#D97706']} style={styles.goldGlowInner}>
+                    <Text style={styles.goldGlowText}>Start Table</Text>
+                  </LinearGradient>
+                </Pressable>
+              ) : null}
+            </View>
+
+            <View style={styles.fairPlayNote}>
+              <Ionicons name="information-circle-outline" size={13} color="#CBD5E1" />
+              <Text style={styles.fairPlayTxt}>
+                Teaming is not allowed with more than 3 players
+              </Text>
+            </View>
+          </View>
         </View>
       );
     }
 
-    return (
-      <View
-        key={seat.id}
-        style={[
-          styles.seatCard,
-          isTurn && styles.seatCardTurn,
-          seat.isEliminated && styles.seatCardOut,
-        ]}
-      >
-        <View style={[styles.seatAvatar, { borderColor: isTurn ? '#FDE047' : hatMeta.accent }]}>
-          <Ionicons
-            name={hatMeta.icon as keyof typeof Ionicons.glyphMap}
-            size={20}
-            color={seat.isEliminated ? '#94A3B8' : hatMeta.accent}
-          />
-        </View>
-        <Text style={styles.seatName} numberOfLines={1}>
-          {seat.displayName}
-        </Text>
-        <View style={styles.seatMetaRow}>
-          {seat.isOwner ? (
-            <View style={styles.ownerBadge}>
-              <Text style={styles.ownerText}>Owner</Text>
-            </View>
-          ) : null}
-          {seat.isEliminated ? (
-            <Text style={styles.outText}>OUT</Text>
-          ) : (
-            <View style={styles.fuseDots}>
-              {[0, 1, 2].map((d) => (
-                <View
-                  key={d}
-                  style={[
-                    styles.dotMini,
-                    { backgroundColor: d < remaining ? '#4ADE80' : '#451A03' },
-                  ]}
-                />
-              ))}
-            </View>
-          )}
-        </View>
-        {tc.room?.phase !== 'MATCHMAKING' && !seat.isEliminated ? (
-          <Text style={styles.handCountText}>{seat.handCount} cards</Text>
-        ) : null}
-      </View>
-    );
-  };
-
-  const renderContent = () => {
-    // ACTIVE ROOM (Matchmaking OR Active Round Table)
+    // 2. ACTIVE FIRST-PERSON POV TABLE & SPECTATOR VIEW (matching f_11 - f_27)
     if (tc.room) {
       const r = tc.room;
-      const isMatchmaking = r.phase === 'MATCHMAKING';
-      return (
-        <ScrollView contentContainerStyle={styles.tableScroll} showsVerticalScrollIndicator={false}>
-          {/* Room Header Plaque + Theme Card Badge */}
-          <View style={styles.roomBanner}>
-            <View>
-              <Text style={styles.roomCodeTitle}>Table: {r.roomCode}</Text>
-              <Text style={styles.roomModeSub}>
-                {r.mode === 'gold' ? 'Gold Mode (100 Coins)' : 'Standard Mode (Free)'}
-                {r.isPrivate ? ' • Private' : ''}
-              </Text>
-            </View>
+      const otherPlayers = r.players.filter((p) => p.id !== player.id);
 
+      return (
+        <Animated.View
+          style={[
+            styles.povWrap,
+            {
+              transform: [{ translateX: shakeAnim }, { scale: spectatorZoomAnim }],
+            },
+          ]}
+        >
+          {/* Top-Left Theme Card Plaque + Action Feed Toast (matching f_12, f_16, f_19) */}
+          <View style={styles.povTopCluster}>
             {r.themeCard ? (
-              <View style={styles.themeBadge}>
-                <TrickstersCardView kind={r.themeCard} size="sm" />
-                <View>
-                  <Text style={styles.themeEyebrow}>THEME</Text>
-                  <Text style={styles.themeWord}>{r.themeCard.toUpperCase()}</Text>
+              <View style={styles.themeRow}>
+                <View style={styles.themeMiniWrap}>
+                  <TrickstersCardView kind={r.themeCard} size="xs" />
+                  <View style={styles.themeTag}>
+                    <Text style={styles.themeTagTxt}>Theme card</Text>
+                  </View>
+                </View>
+                <View style={styles.themeSpeech}>
+                  <Text style={styles.themeSpeechTxt}>
+                    Theme card for this round: {titleCase(r.themeCard)}
+                  </Text>
                 </View>
               </View>
-            ) : (
-              <View style={styles.timerPill}>
-                <Ionicons name="people" size={14} color="#FDE68A" />
-                <Text style={styles.timerText}>{r.players.length}/4</Text>
+            ) : null}
+
+            {actionFeedText ? (
+              <View
+                style={[
+                  styles.feedToast,
+                  (r.phase === 'REVEAL' || r.phase === 'PENALTY_FUSE') && styles.feedToastPenalty,
+                ]}
+              >
+                <Ionicons
+                  name={r.phase === 'REVEAL' || r.phase === 'PENALTY_FUSE' ? 'warning' : 'albums-outline'}
+                  size={13}
+                  color={r.phase === 'REVEAL' || r.phase === 'PENALTY_FUSE' ? '#FEF08A' : '#FDE68A'}
+                />
+                <Text style={styles.feedToastTxt} numberOfLines={1}>
+                  {actionFeedText}
+                </Text>
               </View>
-            )}
+            ) : null}
           </View>
 
-          {!isMatchmaking && r.phase === 'TURN_ACTIVE' ? (
+          {/* Countdown Timer Pill (top center) */}
+          {r.phase === 'TURN_ACTIVE' ? (
             <View style={styles.timerRow}>
               <View style={styles.timerPill}>
-                <Ionicons name="time-outline" size={14} color="#FDE68A" />
+                <Ionicons name="time-outline" size={14} color="#FFFFFF" />
                 <Text style={styles.timerText}>{secondsLeft}s</Text>
               </View>
-              <Text style={styles.turnHint}>
-                {isMyTurn
-                  ? 'Your turn — play 1–3 cards or Question'
-                  : `${r.players.find((p) => p.id === r.activeTurnPlayerId)?.displayName ?? 'Player'} is deciding...`}
-              </Text>
+              {isSpectating ? (
+                <View style={styles.spectatorChip}>
+                  <Ionicons name="eye" size={13} color="#BAE6FD" />
+                  <Text style={styles.spectatorChipTxt}>
+                    Spectating • {r.players.filter((p) => !p.isEliminated).length}/{r.players.length} Alive
+                  </Text>
+                </View>
+              ) : (
+                <Text style={styles.turnStatusTxt}>
+                  {isMyTurn ? 'Your turn!' : `${r.players.find((p) => p.id === r.activeTurnPlayerId)?.displayName ?? 'Player'}'s turn`}
+                </Text>
+              )}
             </View>
           ) : null}
 
@@ -302,264 +398,259 @@ export function TrickstersCafeScreen({
 
           {tc.lastSfxLabel && tc.prefs.sfxVolume > 0 ? (
             <View style={styles.sfxPill}>
-              <Ionicons name="volume-high-outline" size={13} color="#FDE68A" />
+              <Ionicons name="volume-high-outline" size={12} color="#FDE68A" />
               <Text style={styles.sfxText}>{tc.lastSfxLabel}</Text>
             </View>
           ) : null}
 
-          {/* Penalty Prompt Banner (matching screenshot 1) */}
-          {(r.phase === 'REVEAL' || r.phase === 'PENALTY_FUSE') && r.revealResult ? (
-            <View style={styles.penaltyBanner}>
-              <Ionicons name="warning" size={16} color="#FEF08A" />
-              <Text style={styles.penaltyBannerText}>
-                {r.revealResult.penalizedPlayerName}:{' '}
-                {r.revealResult.questionSucceeded
-                  ? 'Bluff caught, accept penalty!'
-                  : 'Question failed, accept penalty!'}
-              </Text>
-              <Text style={styles.penaltyLifePill}>
-                {Math.max(
-                  0,
-                  3 - (r.players.find((p) => p.id === r.revealResult!.penalizedPlayerId)?.fusesCut ?? 0),
-                )}
-                /3
-              </Text>
-            </View>
-          ) : null}
+          {/* Seated Opponent Busts Around Back of Oak Table */}
+          <View style={styles.opponentsRow}>
+            {otherPlayers.length > 0 ? (
+              otherPlayers.map((opp) => (
+                <TrickstersAvatarBust
+                  key={opp.id}
+                  name={opp.displayName}
+                  hatId={opp.hatId}
+                  size="sm"
+                  isActiveTurn={r.phase === 'TURN_ACTIVE' && r.activeTurnPlayerId === opp.id}
+                  isEliminated={opp.isEliminated}
+                  isOwner={opp.isOwner}
+                  fusesRemaining={Math.max(0, 3 - opp.fusesCut)}
+                  handCount={opp.handCount}
+                />
+              ))
+            ) : (
+              <Text style={styles.soloHint}>Table {r.roomCode} — waiting for opponents</Text>
+            )}
+          </View>
 
-          {/* Spectator Mode Banner (matching screenshot 3) */}
-          {!isMatchmaking && (mySeat?.isEliminated || mySeat?.isSpectating) ? (
-            <View style={styles.spectatorBanner}>
-              <Ionicons name="eye" size={16} color="#BAE6FD" />
-              <Text style={styles.spectatorText}>
-                Spectating — Eliminated • {r.players.filter((p) => !p.isEliminated).length}/
-                {r.players.length} Alive
-              </Text>
-            </View>
-          ) : null}
-
-          {/* Warm Round Wooden Tavern Table (shakes on lethal explosion) */}
-          <Animated.View style={{ transform: [{ translateX: shakeAnim }] }}>
-            <LinearGradient
-              colors={['#6E472B', '#5C3A21', '#3E2616']}
-              style={[
-                styles.roundTable,
-                (mySeat?.isEliminated || mySeat?.isSpectating) && styles.roundTableSpectator,
-              ]}
-            >
-            <View style={styles.seatRow}>
-              {renderSeat(r.players[0], 0)}
-              {renderSeat(r.players[1], 1)}
-            </View>
-
-            {/* Center Table Action Zone */}
-            <View style={styles.tableCenter}>
-              {isMatchmaking ? (
-                <>
-                  <Text style={styles.centerHeading}>Waiting for Players ({r.players.length}/4)</Text>
-                  <Text style={styles.centerSub}>
-                    Auto-starts when 4 players join. Owner can also start with 2+.
-                  </Text>
-                  <View style={styles.strangerRow}>
-                    <Text style={styles.strangerLabel}>Do not match with strangers</Text>
-                    <Switch
-                      value={tc.noStrangers}
-                      onValueChange={tc.setNoStrangers}
-                      trackColor={{ false: '#3F322A', true: '#F59E0B' }}
-                      thumbColor="#FFFBEB"
+          {/* Center Table Surface: Rotating Pointer Arrow / Played Pile / Reveal / Dynamite / Champion */}
+          <ScrollView
+            style={styles.centerStageScroll}
+            contentContainerStyle={styles.centerStageCard}
+            showsVerticalScrollIndicator={false}
+          >
+            {r.phase === 'REVEAL' && r.revealResult ? (
+              <>
+                <Text style={styles.centerHeading}>
+                  {r.revealResult.questionSucceeded
+                    ? 'The lie was revealed!'
+                    : 'Question failed — Honest play!'}
+                </Text>
+                <View style={styles.revealRow}>
+                  {r.revealResult.revealedCards.map((c) => (
+                    <TrickstersCardView
+                      key={c.id}
+                      kind={c.kind}
+                      size="sm"
+                      revealStatus={c.matchesTheme ? 'match' : 'bluff'}
                     />
-                  </View>
-                  {r.ownerPlayerId === player.id && r.players.length >= TRICKSTERS_CONSTANTS.minPlayersToStart ? (
-                    <Pressable onPress={() => void tc.startTableNow()} style={styles.goldBtnWrap}>
-                      <LinearGradient colors={['#F59E0B', '#D97706']} style={styles.goldBtn}>
-                        <Text style={styles.goldBtnText}>Start Table</Text>
-                      </LinearGradient>
-                    </Pressable>
-                  ) : null}
-                </>
-              ) : r.phase === 'REVEAL' && r.revealResult ? (
-                <>
-                  <Text style={styles.centerHeading}>
-                    {r.revealResult.questionSucceeded
-                      ? 'Question Succeeded — Bluff Caught!'
-                      : 'Question Failed — Honest Play!'}
-                  </Text>
+                  ))}
+                </View>
+                <Text style={styles.centerSub}>
+                  {r.revealResult.penalizedPlayerName} accepts the 3-fuse penalty.
+                </Text>
+                <Pressable onPress={() => void tc.proceedToFusePenalty()} style={styles.goldGlowOuter}>
+                  <LinearGradient colors={['#FFD54F', '#F59E0B', '#D97706']} style={styles.goldGlowInner}>
+                    <Text style={styles.goldGlowText}>Proceed to Fuse Penalty</Text>
+                  </LinearGradient>
+                </Pressable>
+              </>
+            ) : r.phase === 'PENALTY_FUSE' && r.fuseState ? (
+              <TrickstersDynamiteCard
+                targetName={r.fuseState.targetPlayerName}
+                isTarget={r.fuseState.targetPlayerId === player.id}
+                fusesCut={
+                  r.players.find((p) => p.id === r.fuseState!.targetPlayerId)?.fusesCut ?? 0
+                }
+                cutWireIndices={
+                  r.cutWiresByPlayerId?.[r.fuseState.targetPlayerId] ??
+                  r.fuseState.cutWireIndices
+                }
+                exploded={r.fuseState.exploded}
+                isBusy={tc.isBusy}
+                onCutWire={(idx) => void tc.cutFuseWire(idx)}
+              />
+            ) : r.phase === 'ROUND_END' ? (
+              <>
+                <Text style={styles.centerHeading}>
+                  {r.fuseState?.exploded
+                    ? `BOOM! ${r.fuseState.targetPlayerName} Eliminated`
+                    : 'Safe Wire! Fuse Disarmed'}
+                </Text>
+                <Text style={styles.centerSub}>
+                  Ready to re-deal Round {r.roundNumber + 1} (20 cards).
+                </Text>
+                <Pressable onPress={() => void tc.dealNextRound()} style={styles.goldGlowOuter}>
+                  <LinearGradient colors={['#FFD54F', '#F59E0B', '#D97706']} style={styles.goldGlowInner}>
+                    <Text style={styles.goldGlowText}>Next Round</Text>
+                  </LinearGradient>
+                </Pressable>
+              </>
+            ) : r.phase === 'GAME_OVER' ? (
+              <>
+                <View style={styles.championCrown}>
+                  <Ionicons name="trophy" size={32} color="#451A03" />
+                </View>
+                <Text style={styles.centerHeading}>
+                  Champion: {r.players.find((p) => p.id === r.winnerPlayerId)?.displayName ?? 'Winner'}
+                </Text>
+                <Text style={styles.centerSub}>Last surviving player at the table!</Text>
+                <View style={styles.endActionsRow}>
+                  <Pressable onPress={() => void tc.matchAgain()} style={styles.cyanActionPill}>
+                    <Ionicons name="refresh" size={16} color="#082F49" />
+                    <Text style={styles.cyanActionTxt}>Match again</Text>
+                  </Pressable>
+                  <Pressable onPress={handleLeaveAction} style={styles.goldGlowOuter}>
+                    <LinearGradient colors={['#FFD54F', '#F59E0B', '#D97706']} style={styles.goldGlowInner}>
+                      <Text style={styles.goldGlowText}>Leave</Text>
+                    </LinearGradient>
+                  </Pressable>
+                </View>
+              </>
+            ) : (
+              <>
+                {/* Animated Amber Directional Pointer Arrow on Table */}
+                <Animated.View style={{ transform: [{ rotate: arrowRotate }] }}>
+                  <Ionicons name="navigate" size={26} color="#FDE047" />
+                </Animated.View>
+
+                {r.lastPlay ? (
                   <View style={styles.revealRow}>
-                    {r.revealResult.revealedCards.map((c) => (
+                    {r.lastPlay.cardIds.map((id, idx) => (
                       <TrickstersCardView
-                        key={c.id}
-                        kind={c.kind}
+                        key={id}
+                        faceDown
                         size="sm"
-                        revealStatus={c.matchesTheme ? 'match' : 'bluff'}
+                        tiltDeg={(idx - 1) * 7}
                       />
                     ))}
                   </View>
-                  <Text style={styles.centerSub}>
-                    {r.revealResult.penalizedPlayerName} accepts the 3-fuse penalty.
-                  </Text>
-                  <Pressable onPress={() => void tc.proceedToFusePenalty()} style={styles.goldBtnWrap}>
-                    <LinearGradient colors={['#F59E0B', '#D97706']} style={styles.goldBtn}>
-                      <Text style={styles.goldBtnText}>Proceed to Fuse Penalty</Text>
-                    </LinearGradient>
-                  </Pressable>
-                </>
-              ) : r.phase === 'PENALTY_FUSE' && r.fuseState ? (
-                <TrickstersDynamiteCard
-                  targetName={r.fuseState.targetPlayerName}
-                  isTarget={r.fuseState.targetPlayerId === player.id}
-                  fusesCut={
-                    r.players.find((p) => p.id === r.fuseState!.targetPlayerId)?.fusesCut ?? 0
-                  }
-                  cutWireIndices={
-                    r.cutWiresByPlayerId?.[r.fuseState.targetPlayerId] ??
-                    r.fuseState.cutWireIndices
-                  }
-                  exploded={r.fuseState.exploded}
-                  isBusy={tc.isBusy}
-                  onCutWire={(wireIndex) => void tc.cutFuseWire(wireIndex)}
-                />
-              ) : r.phase === 'ROUND_END' ? (
-                <>
-                  <Text style={styles.centerHeading}>
-                    {r.fuseState?.exploded
-                      ? `BOOM! ${r.fuseState.targetPlayerName} Eliminated`
-                      : 'Safe Wire! Fuse Disarmed'}
-                  </Text>
-                  <Text style={styles.centerSub}>
-                    Ready to re-deal Round {r.roundNumber + 1} (20 cards).
-                  </Text>
-                  <Pressable onPress={() => void tc.dealNextRound()} style={styles.goldBtnWrap}>
-                    <LinearGradient colors={['#F59E0B', '#D97706']} style={styles.goldBtn}>
-                      <Text style={styles.goldBtnText}>Next Round</Text>
-                    </LinearGradient>
-                  </Pressable>
-                </>
-              ) : r.phase === 'GAME_OVER' ? (
-                <>
-                  <View style={styles.championCrown}>
-                    <Ionicons name="trophy" size={34} color="#451A03" />
-                  </View>
-                  <Text style={styles.centerHeading}>
-                    Champion: {r.players.find((p) => p.id === r.winnerPlayerId)?.displayName ?? 'Winner'}
-                  </Text>
-                  <Text style={styles.centerSub}>Last player standing at the table!</Text>
-                  <View style={styles.endActionsRow}>
-                    <Pressable onPress={() => void tc.matchAgain()} style={styles.matchAgainPill}>
-                      <Ionicons name="refresh" size={16} color="#082F49" />
-                      <Text style={styles.matchAgainPillText}>Match again</Text>
-                    </Pressable>
-                    <Pressable onPress={handleLeaveAction} style={styles.goldBtnWrap}>
-                      <LinearGradient colors={['#F59E0B', '#D97706']} style={styles.goldBtn}>
-                        <Text style={styles.goldBtnText}>Leave</Text>
-                      </LinearGradient>
-                    </Pressable>
-                  </View>
-                </>
-              ) : (
-                <>
-                  {r.lastPlay ? (
-                    <>
-                      <Text style={styles.centerHeading}>
-                        {r.lastPlay.playerName} played {r.lastPlay.count} {r.lastPlay.claimedTheme.toUpperCase()} card(s)
-                      </Text>
-                      <View style={styles.revealRow}>
-                        {r.lastPlay.cardIds.map((id) => (
-                          <TrickstersCardView key={id} faceDown size="sm" />
-                        ))}
-                      </View>
-                    </>
-                  ) : (
-                    <>
-                      <TrickstersCardView faceDown size="sm" />
-                      <Text style={styles.centerSub}>
-                        First turn — claim {r.themeCard?.toUpperCase()}!
-                      </Text>
-                    </>
-                  )}
-                </>
-              )}
-            </View>
+                ) : (
+                  <TrickstersCardView faceDown size="sm" />
+                )}
 
-            <View style={styles.seatRow}>
-              {renderSeat(r.players[2], 2)}
-              {renderSeat(r.players[3], 3)}
-            </View>
-            </LinearGradient>
-          </Animated.View>
+                {tipBannerText ? (
+                  <View style={styles.tipStrip}>
+                    <Text style={styles.tipStripTxt}>{tipBannerText}</Text>
+                  </View>
+                ) : null}
+              </>
+            )}
+          </ScrollView>
 
-          {/* Local Hand & Play / Question / Check Controls */}
-          {!isMatchmaking && r.phase === 'TURN_ACTIVE' && !mySeat?.isEliminated ? (
+          {/* Compact Table Reaction Strip (f_12) */}
+          <TrickstersTableReactions
+            onSendReaction={(label) => {
+              void tc.sendBulletComment(label);
+            }}
+          />
+
+          {/* Local Fanned Hand + Bottom-Right Check / Play / Question Controls */}
+          {r.phase === 'TURN_ACTIVE' && !isSpectating ? (
             <View style={styles.handArea}>
-              <View style={styles.handCards}>
-                {tc.myHand.map((card) => (
-                  <TrickstersCardView
-                    key={card.id}
-                    kind={card.kind}
-                    faceDown={!tc.isCheckingHand}
-                    selected={tc.selectedCardIds.includes(card.id)}
-                    size="md"
-                    onPress={() => {
-                      if (!tc.isCheckingHand) {
-                        tc.setIsCheckingHand(true);
-                        return;
-                      }
-                      tc.toggleCardSelection(card.id);
-                    }}
-                  />
-                ))}
+              <View style={styles.handFan}>
+                {tc.myHand.map((card, idx) => {
+                  const angle = SEAT_FAN_ANGLES[idx] ?? 0;
+                  return (
+                    <View key={card.id} style={idx > 0 ? { marginLeft: -12 } : undefined}>
+                      <TrickstersCardView
+                        kind={card.kind}
+                        faceDown={!tc.isCheckingHand}
+                        selected={tc.selectedCardIds.includes(card.id)}
+                        size="md"
+                        tiltDeg={angle}
+                        onPress={() => {
+                          if (!tc.isCheckingHand) {
+                            tc.setIsCheckingHand(true);
+                            return;
+                          }
+                          tc.toggleCardSelection(card.id);
+                        }}
+                      />
+                    </View>
+                  );
+                })}
               </View>
 
-              <View style={styles.actionRow}>
+              <View style={styles.bottomControlsRow}>
+                {/* Bottom-Left Chat Bubble Icon */}
                 <Pressable
-                  onPress={() => tc.setIsCheckingHand((v) => !v)}
-                  style={styles.frostedBtn}
+                  onPress={() => setChatOpen((v) => !v)}
+                  style={styles.chatBubbleBtn}
+                  accessibilityLabel="Toggle table chat"
                 >
-                  <Ionicons name={tc.isCheckingHand ? 'eye-off' : 'eye'} size={16} color="#FDE68A" />
-                  <Text style={styles.frostedBtnText}>{tc.isCheckingHand ? 'Hide' : 'Check'}</Text>
+                  <Ionicons name="chatbox-ellipses-outline" size={20} color="#F8FAFC" />
                 </Pressable>
 
-                <Pressable
-                  disabled={!isMyTurn || tc.selectedCardIds.length === 0 || tc.isBusy}
-                  onPress={() => void tc.playSelectedCards()}
-                  style={[
-                    styles.goldBtnWrap,
-                    { flex: 1, opacity: !isMyTurn || tc.selectedCardIds.length === 0 ? 0.45 : 1 },
-                  ]}
-                >
-                  <LinearGradient colors={['#F59E0B', '#D97706']} style={styles.goldBtn}>
-                    <Text style={styles.goldBtnText}>
-                      Play ({tc.selectedCardIds.length}/3)
-                    </Text>
-                  </LinearGradient>
-                </Pressable>
-
-                <Pressable
-                  disabled={!canQuestion || tc.isBusy}
-                  onPress={() => void tc.questionPreviousPlayer()}
-                  style={[styles.questionBtn, { opacity: canQuestion ? 1 : 0.4 }]}
-                >
-                  <Text style={styles.questionBtnText}>Question</Text>
-                </Pressable>
+                {!tc.isCheckingHand ? (
+                  <Pressable
+                    onPress={() => tc.setIsCheckingHand(true)}
+                    style={styles.checkStackBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Check your cards"
+                  >
+                    <Ionicons name="eye" size={18} color="#451A03" />
+                    <Text style={styles.checkStackTxt}>Check</Text>
+                  </Pressable>
+                ) : (
+                  <View style={styles.roundActionPair}>
+                    <Pressable
+                      onPress={() => tc.setIsCheckingHand(false)}
+                      style={styles.circleControlSmall}
+                      accessibilityLabel="Hide cards"
+                    >
+                      <Ionicons name="eye-off" size={18} color="#E2E8F0" />
+                    </Pressable>
+                    <Pressable
+                      disabled={!isMyTurn || tc.selectedCardIds.length === 0 || tc.isBusy}
+                      onPress={() => void tc.playSelectedCards()}
+                      style={[
+                        styles.circlePlayBtn,
+                        (!isMyTurn || tc.selectedCardIds.length === 0) && { opacity: 0.45 },
+                      ]}
+                      accessibilityLabel="Play selected cards"
+                    >
+                      <Ionicons name="layers" size={19} color="#FFFFFF" />
+                      <Text style={styles.circleBtnTxt}>
+                        Play {tc.selectedCardIds.length > 0 ? `(${tc.selectedCardIds.length})` : ''}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={!canQuestion || tc.isBusy}
+                      onPress={() => void tc.questionPreviousPlayer()}
+                      style={[styles.circleQuestionBtn, !canQuestion && { opacity: 0.42 }]}
+                      accessibilityLabel="Question previous player"
+                    >
+                      <Text style={styles.bigQMark}>?</Text>
+                      <Text style={styles.circleBtnTxt}>Question</Text>
+                    </Pressable>
+                  </View>
+                )}
               </View>
             </View>
-          ) : null}
+          ) : (
+            <View style={styles.bottomControlsRow}>
+              <Pressable onPress={() => setChatOpen((v) => !v)} style={styles.chatBubbleBtn}>
+                <Ionicons name="chatbox-ellipses-outline" size={20} color="#F8FAFC" />
+              </Pressable>
+            </View>
+          )}
 
-          {/* Bullet Comments Feed (honors Block bullet comments setting) */}
-          {!tc.prefs.blockBulletComments ? (
-            <View style={styles.bulletBox}>
-              <View style={styles.bulletList}>
-                {(r.bulletComments ?? []).slice(-3).map((b) => (
-                  <Text key={b.id} style={styles.bulletLine} numberOfLines={1}>
-                    <Text style={{ color: '#FDE68A', fontWeight: '800' }}>{b.senderName}: </Text>
-                    {b.text}
-                  </Text>
-                ))}
-              </View>
+          {/* Collapsible Bullet Comment Strip */}
+          {chatOpen && !tc.prefs.blockBulletComments ? (
+            <View style={styles.bulletOverlay}>
+              {(r.bulletComments ?? []).slice(-3).map((b) => (
+                <Text key={b.id} style={styles.bulletLine} numberOfLines={1}>
+                  <Text style={{ color: '#FDE68A', fontWeight: '800' }}>{b.senderName}: </Text>
+                  {b.text}
+                </Text>
+              ))}
               <View style={styles.bulletInputRow}>
                 <TextInput
                   value={bulletInput}
                   onChangeText={setBulletInput}
-                  placeholder="Send table reaction..."
+                  placeholder="Send bullet comment..."
                   placeholderTextColor="rgba(255,255,255,0.45)"
                   maxLength={80}
                   style={styles.bulletInput}
@@ -572,16 +663,16 @@ export function TrickstersCafeScreen({
                   }}
                   style={styles.bulletSend}
                 >
-                  <Ionicons name="send" size={16} color="#451A03" />
+                  <Ionicons name="send" size={15} color="#451A03" />
                 </Pressable>
               </View>
             </View>
           ) : null}
-        </ScrollView>
+        </Animated.View>
       );
     }
 
-    // MODE SELECT VIEW (Screenshot 6)
+    // 3. MODE SELECT VIEW (matching Screenshot 6)
     if (subView === 'mode_select') {
       return (
         <ScrollView contentContainerStyle={styles.loungeScroll}>
@@ -598,7 +689,7 @@ export function TrickstersCafeScreen({
             }}
             style={[
               styles.modeCard,
-              tc.mode === 'standard' && styles.modeCardSelected,
+              tc.mode === 'standard' && styles.modeCardSelectedCyan,
             ]}
           >
             <View style={styles.modeCardIcon}>
@@ -620,7 +711,7 @@ export function TrickstersCafeScreen({
             }}
             style={[
               styles.modeCard,
-              tc.mode === 'gold' && styles.modeCardSelected,
+              tc.mode === 'gold' && styles.modeCardSelectedAmber,
             ]}
           >
             <View style={[styles.modeCardIcon, { backgroundColor: 'rgba(245,158,11,0.28)' }]}>
@@ -640,103 +731,122 @@ export function TrickstersCafeScreen({
       );
     }
 
-    // PRE-MATCH LOUNGE (Screenshot 3)
+    // 4. PRE-MATCH LOUNGE (matching f_03 & f_29: JOKOO CAFE neon, character behind oak table, cyan Party + amber Start matching)
     return (
-      <ScrollView contentContainerStyle={styles.loungeScroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.loungeHeader}>
-          <Text style={styles.brandWordmark}>Tricksters Cafe</Text>
-          <Text style={styles.loungeTagline}>Bluff with Sun, Moon, Star & Magician</Text>
-        </View>
-
+      <View style={styles.loungeFlex}>
         {tc.errorMessage ? (
           <Pressable onPress={tc.clearError} style={styles.errorPill}>
             <Text style={styles.errorText}>{tc.errorMessage}</Text>
           </Pressable>
         ) : null}
 
-        <LinearGradient colors={['#6E472B', '#5C3A21', '#3E2616']} style={styles.loungeTable}>
-          <View style={[styles.previewCrest, { borderColor: equippedHat.accent }]}>
-            <Ionicons
-              name={equippedHat.icon as keyof typeof Ionicons.glyphMap}
-              size={38}
-              color={equippedHat.accent}
-            />
+        <View style={styles.loungeHeroSeat}>
+          <TrickstersAvatarBust
+            name={player.displayName}
+            hatId={tc.prefs.hatId}
+            size="lg"
+            showStats={false}
+          />
+          <View style={styles.loungeNameBadge}>
+            <Text style={styles.loungePlayerName}>{player.displayName}</Text>
+            <Text style={styles.loungeHatTxt}>{equippedHat.label}</Text>
           </View>
-          <Text style={styles.previewName}>{player.displayName}</Text>
-          <Text style={styles.previewHatLabel}>{equippedHat.label}</Text>
+        </View>
 
-          <View style={styles.previewCards}>
-            <TrickstersCardView kind="sun" size="sm" />
-            <TrickstersCardView kind="moon" size="sm" />
-            <TrickstersCardView kind="star" size="sm" />
-            <TrickstersCardView kind="magician" size="sm" />
-          </View>
-
-          <View style={styles.loungeQuickActions}>
-            <Pressable onPress={() => setShopVisible(true)} style={styles.frostedSmall}>
-              <Ionicons name="sparkles-outline" size={16} color="#FDE68A" />
-              <Text style={styles.frostedSmallText}>Style / Hats</Text>
-            </Pressable>
-            <Pressable onPress={() => setRulesVisible(true)} style={styles.frostedSmall}>
-              <Ionicons name="book-outline" size={16} color="#FDE68A" />
-              <Text style={styles.frostedSmallText}>Rules (1–4)</Text>
-            </Pressable>
-          </View>
-        </LinearGradient>
-
-        <Pressable onPress={() => setSubView('mode_select')} style={styles.modeSwitchPill}>
-          <Text style={styles.modeSwitchText}>
-            Mode: {tc.mode === 'gold' ? 'Gold (100 Coins)' : 'Free (Standard)'}
-          </Text>
-          <Ionicons name="swap-horizontal" size={16} color="#FDE68A" />
-        </Pressable>
-
-        <View style={styles.loungeBtnRow}>
-          <Pressable
-            onPress={() => setPartyModalVisible(true)}
-            style={styles.partyBtn}
-          >
-            <Ionicons name="people-outline" size={18} color="#BAE6FD" />
-            <Text style={styles.partyBtnText}>Party</Text>
+        <View style={styles.loungeControlsBottom}>
+          <Pressable onPress={() => setSubView('mode_select')} style={styles.modeSwitchPill}>
+            <Text style={styles.modeSwitchText}>
+              Mode: {tc.mode === 'gold' ? 'Gold' : 'Free'}
+            </Text>
+            <Ionicons name="swap-horizontal" size={16} color="#FDE68A" />
           </Pressable>
 
-          <Pressable
-            disabled={tc.isBusy}
-            onPress={() => void tc.startMatching()}
-            style={[styles.goldBtnWrap, { flex: 1.4, opacity: tc.isBusy ? 0.65 : 1 }]}
-          >
-            <LinearGradient colors={['#F59E0B', '#D97706']} style={styles.goldBtn}>
-              <Text style={styles.goldBtnText}>
+          <View style={styles.loungeBtnRow}>
+            <Pressable onPress={() => setPartyModalVisible(true)} style={styles.neonPartyBtn}>
+              <Text style={styles.neonPartyTxt}>Party</Text>
+            </Pressable>
+
+            <Pressable
+              disabled={tc.isBusy}
+              onPress={() => void tc.startMatching()}
+              style={[styles.neonMatchBtn, { opacity: tc.isBusy ? 0.65 : 1 }]}
+            >
+              <Text style={styles.neonMatchTxt}>
                 {tc.isBusy ? 'Matching...' : 'Start matching'}
               </Text>
-            </LinearGradient>
-          </Pressable>
+            </Pressable>
+          </View>
         </View>
-      </ScrollView>
+      </View>
     );
   };
 
   return (
-    <LinearGradient colors={['#1A110C', '#2A1E17', '#140D09']} style={styles.root}>
+    <ImageBackground source={activeBg} style={styles.root} resizeMode="cover">
+      {/* Subtle atmospheric vignette for crisp text readability */}
+      <LinearGradient
+        colors={['rgba(10,20,28,0.48)', 'rgba(10,20,28,0.16)', 'rgba(10,16,22,0.72)']}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
+
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        {renderTopBar(subView === 'mode_select' ? 'Modes' : 'Tavern')}
-        <View style={styles.flex}>{renderContent()}</View>
+        {/* Top HUD Bar */}
+        <View style={styles.topBar}>
+          <Pressable
+            onPress={tc.room ? () => setSettingsVisible(true) : onExitToHome}
+            accessibilityRole="button"
+            accessibilityLabel={tc.room ? 'Open menu' : 'Back to Home'}
+            style={styles.hudCircle}
+          >
+            <Ionicons name={tc.room ? 'menu' : 'chevron-back'} size={20} color="#F8FAFC" />
+          </Pressable>
+
+          <Pressable onPress={onOpenEarnCoins} style={styles.walletPill}>
+            <Ionicons name="star" size={13} color="#FDE047" />
+            <Text style={styles.walletText}>{coinBalance.toLocaleString()} Coins</Text>
+            <View style={styles.walletPlus}>
+              <Ionicons name="add" size={13} color="#451A03" />
+            </View>
+          </Pressable>
+
+          <View style={styles.topRight}>
+            {tc.room ? (
+              <View style={styles.fuseBadge}>
+                <Ionicons name="flame" size={12} color="#4ADE80" />
+                <Text style={styles.fuseBadgeText}>{myFusesRemaining}/3</Text>
+              </View>
+            ) : (
+              <Pressable onPress={() => setShopVisible(true)} style={styles.hudCircle} accessibilityLabel="Shop / Style">
+                <Ionicons name="storefront-outline" size={18} color="#FDE68A" />
+              </Pressable>
+            )}
+            <Pressable onPress={() => setRulesVisible(true)} style={styles.hudCircle} accessibilityLabel="Rules">
+              <Ionicons name="help" size={18} color="#F8FAFC" />
+            </Pressable>
+            <Pressable onPress={() => setSettingsVisible(true)} style={styles.hudCircle} accessibilityLabel="Settings">
+              <Ionicons name="settings-outline" size={18} color="#F8FAFC" />
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.flex}>{renderBody()}</View>
 
         <View style={styles.adWrap}>
           <BannerAdSlot unitId={adConfig.bannerUnitId} isTestMode={adConfig.isTestMode} />
         </View>
       </SafeAreaView>
 
-      {/* Party Join / Private Table Modal */}
+      {/* Private Party Join / Create Modal */}
       <Modal visible={partyModalVisible} transparent animationType="fade" statusBarTranslucent>
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#2A1E17', '#1A110C']} style={styles.partyModal}>
+          <LinearGradient colors={['#183244', '#0F212E']} style={styles.partyModal}>
             <Text style={styles.modeCardTitle}>Private Party Table</Text>
             <TextInput
               value={partyCodeInput}
               onChangeText={(t) => setPartyCodeInput(t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
               placeholder="Enter 6-char table code"
-              placeholderTextColor="rgba(255,255,255,0.4)"
+              placeholderTextColor="rgba(255,255,255,0.45)"
               style={styles.partyInput}
               maxLength={6}
             />
@@ -746,9 +856,9 @@ export function TrickstersCafeScreen({
                   setPartyModalVisible(false);
                   void tc.startMatching(tc.mode, true);
                 }}
-                style={styles.frostedBtn}
+                style={styles.neonPartyBtn}
               >
-                <Text style={styles.frostedBtnText}>Create Private</Text>
+                <Text style={styles.neonPartyTxt}>Create</Text>
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -756,11 +866,9 @@ export function TrickstersCafeScreen({
                     if (res.ok) setPartyModalVisible(false);
                   });
                 }}
-                style={[styles.goldBtnWrap, { flex: 1 }]}
+                style={styles.neonMatchBtn}
               >
-                <LinearGradient colors={['#F59E0B', '#D97706']} style={styles.goldBtn}>
-                  <Text style={styles.goldBtnText}>Join Table</Text>
-                </LinearGradient>
+                <Text style={styles.neonMatchTxt}>Join</Text>
               </Pressable>
             </View>
             <Pressable onPress={() => setPartyModalVisible(false)} style={styles.modalCancel}>
@@ -791,37 +899,36 @@ export function TrickstersCafeScreen({
         onUpdatePrefs={tc.updatePrefs}
         onClose={() => setShopVisible(false)}
       />
+
+      {/* Full-screen Red Explosion Flash */}
       <Animated.View
         pointerEvents="none"
-        style={[
-          styles.boomFlashOverlay,
-          { opacity: flashAnim },
-        ]}
+        style={[styles.boomFlashOverlay, { opacity: flashAnim }]}
       />
-    </LinearGradient>
+    </ImageBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
+  root: { flex: 1, backgroundColor: '#0F212E' },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingTop: 6,
-    paddingBottom: 8,
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    paddingBottom: 6,
     gap: 8,
   },
-  iconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+  hudCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(15,23,42,0.68)',
     borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.35)',
+    borderColor: 'rgba(255,255,255,0.28)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -829,17 +936,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'rgba(15,23,42,0.72)',
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.45)',
+    borderColor: 'rgba(253,224,71,0.55)',
     paddingLeft: 10,
     paddingRight: 4,
     paddingVertical: 4,
   },
   walletText: {
     color: '#FFFBEB',
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
   },
@@ -847,107 +954,377 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: '#F59E0B',
+    backgroundColor: '#FDE047',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  topTitleHint: { color: '#D6C4B0', fontSize: 12, fontWeight: '800', maxWidth: 68 },
+  topRight: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   fuseBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(20,83,45,0.65)',
+    backgroundColor: 'rgba(15,23,42,0.78)',
     borderWidth: 1,
     borderColor: '#4ADE80',
     borderRadius: 999,
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
-  fuseBadgeText: { color: '#DCFCE7', fontSize: 12, fontWeight: '900', fontVariant: ['tabular-nums'] },
-  loungeScroll: {
-    paddingHorizontal: 16,
-    paddingBottom: 18,
-    gap: 14,
-  },
-  loungeHeader: { alignItems: 'center', paddingTop: 4 },
-  brandWordmark: { color: '#FDE68A', fontSize: 28, fontWeight: '900', letterSpacing: 0.6 },
-  loungeTagline: { color: '#D6C4B0', fontSize: 13, fontWeight: '600', marginTop: 2 },
-  loungeTable: {
-    borderRadius: 28,
-    borderWidth: 3,
-    borderColor: '#8B5A2B',
-    paddingVertical: 24,
+  fuseBadgeText: { color: '#DCFCE7', fontSize: 11.5, fontWeight: '900', fontVariant: ['tabular-nums'] },
+
+  // --- PRE-MATCH LOUNGE (f_03 / f_29) ---
+  loungeFlex: {
+    flex: 1,
+    justifyContent: 'space-between',
     paddingHorizontal: 18,
-    alignItems: 'center',
-    gap: 12,
+    paddingBottom: 14,
   },
-  previewCrest: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
-    borderWidth: 3,
-    backgroundColor: '#1A110C',
+  loungeHeroSeat: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  previewName: { color: '#FFFBEB', fontSize: 19, fontWeight: '900' },
-  previewHatLabel: { color: '#F59E0B', fontSize: 12, fontWeight: '800', marginTop: -8 },
-  previewCards: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  loungeQuickActions: { flexDirection: 'row', gap: 10, marginTop: 6 },
-  frostedSmall: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(26,17,12,0.65)',
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.35)',
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    marginTop: 24,
   },
-  frostedSmallText: { color: '#FEF3C7', fontSize: 12.5, fontWeight: '800' },
+  loungeNameBadge: {
+    alignItems: 'center',
+    backgroundColor: 'rgba(15,23,42,0.72)',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(253,224,71,0.45)',
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+  },
+  loungePlayerName: { color: '#FFFBEB', fontSize: 16, fontWeight: '900' },
+  loungeHatTxt: { color: '#38BDF8', fontSize: 11, fontWeight: '800' },
+  loungeControlsBottom: { gap: 12, paddingBottom: 6 },
   modeSwitchPill: {
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'rgba(15,23,42,0.78)',
     borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.4)',
+    borderColor: 'rgba(255,255,255,0.28)',
     borderRadius: 999,
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingVertical: 6,
   },
-  modeSwitchText: { color: '#FEF3C7', fontSize: 13.5, fontWeight: '800' },
-  loungeBtnRow: { flexDirection: 'row', gap: 12, alignItems: 'center' },
-  partyBtn: {
+  modeSwitchText: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800' },
+  loungeBtnRow: { flexDirection: 'row', gap: 14, alignItems: 'center' },
+  neonPartyBtn: {
     flex: 1,
-    minHeight: 50,
+    minHeight: 48,
     borderRadius: 999,
-    backgroundColor: 'rgba(14,116,144,0.28)',
-    borderWidth: 1.5,
-    borderColor: '#38BDF8',
+    backgroundColor: 'rgba(14,116,144,0.34)',
+    borderWidth: 2,
+    borderColor: '#22D3EE',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#22D3EE',
+    shadowOpacity: 0.75,
+    shadowRadius: 10,
+    elevation: 5,
+  },
+  neonPartyTxt: { color: '#ECFEFF', fontSize: 15.5, fontWeight: '900' },
+  neonMatchBtn: {
+    flex: 1.35,
+    minHeight: 48,
+    borderRadius: 999,
+    backgroundColor: 'rgba(180,83,9,0.45)',
+    borderWidth: 2,
+    borderColor: '#FDE047',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#FDE047',
+    shadowOpacity: 0.8,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  neonMatchTxt: { color: '#FEF9C3', fontSize: 15.5, fontWeight: '900' },
+
+  // --- OVERHEAD MATCHMAKING (f_07) ---
+  matchmakingWrap: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+  },
+  matchHeaderBadge: {
+    alignSelf: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(15,23,42,0.72)',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 18,
+    paddingVertical: 6,
+  },
+  matchHeaderTitle: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '900' },
+  matchHeaderSub: { color: '#FDE68A', fontSize: 11, fontWeight: '700' },
+  overheadTableStage: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+  },
+  overheadNorth: { alignItems: 'center' },
+  overheadSouth: { alignItems: 'center' },
+  overheadMiddleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
+    justifyContent: 'space-between',
   },
-  partyBtnText: { color: '#E0F2FE', fontSize: 15, fontWeight: '900' },
-  goldBtnWrap: { borderRadius: 999, overflow: 'hidden' },
-  goldBtn: {
-    minHeight: 50,
+  overheadSide: { width: 92, alignItems: 'center' },
+  overheadCenterPill: { alignItems: 'center', gap: 6 },
+  modeTagText: { color: '#FFFBEB', fontSize: 12, fontWeight: '900' },
+  matchingGlowPill: {
+    backgroundColor: 'rgba(15,23,42,0.72)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.7)',
+    borderRadius: 999,
+    paddingHorizontal: 22,
+    paddingVertical: 9,
+  },
+  matchingGlowText: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
+  emptySeatBubble: {
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 3,
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(253,224,71,0.55)',
+    backgroundColor: 'rgba(15,23,42,0.55)',
+  },
+  emptySeatTxt: { color: '#FDE68A', fontSize: 10, fontWeight: '700' },
+  matchBottomPanel: { gap: 8, alignItems: 'center' },
+  strangerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  strangerLabel: { color: '#F1F5F9', fontSize: 12.5, fontWeight: '700' },
+  matchBtnRow: { flexDirection: 'row', gap: 12, alignItems: 'center' },
+  leavePillSmall: {
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15,23,42,0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.3)',
+    paddingHorizontal: 18,
+  },
+  leavePillTxt: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800' },
+  fairPlayNote: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  fairPlayTxt: { color: '#CBD5E1', fontSize: 11, fontWeight: '600' },
+
+  // --- ACTIVE FIRST-PERSON POV TABLE (f_11 - f_27) ---
+  povWrap: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingBottom: 6,
+    gap: 6,
+  },
+  povTopCluster: { gap: 5 },
+  themeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  themeMiniWrap: { alignItems: 'center' },
+  themeTag: {
+    marginTop: -6,
+    backgroundColor: '#EF4444',
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  themeTagTxt: { color: '#FFFFFF', fontSize: 8, fontWeight: '900' },
+  themeSpeech: {
+    flex: 1,
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  themeSpeechTxt: { color: '#0F172A', fontSize: 13, fontWeight: '900' },
+  feedToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15,23,42,0.78)',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(253,224,71,0.35)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  feedToastPenalty: {
+    backgroundColor: 'rgba(127,29,29,0.88)',
+    borderColor: '#F59E0B',
+  },
+  feedToastTxt: { color: '#FEF3C7', fontSize: 11.5, fontWeight: '800', flex: 1 },
+  timerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  timerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(15,23,42,0.82)',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.3)',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  timerText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  turnStatusTxt: { color: '#FEF08A', fontSize: 12, fontWeight: '800' },
+  spectatorChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(14,116,144,0.85)',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#38BDF8',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  spectatorChipTxt: { color: '#E0F2FE', fontSize: 11.5, fontWeight: '900' },
+  opponentsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'flex-end',
+    paddingVertical: 2,
+  },
+  soloHint: { color: '#FDE68A', fontSize: 12, fontWeight: '700' },
+  centerStageScroll: { flex: 1 },
+  centerStageCard: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(15,23,42,0.44)',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(245,158,11,0.35)',
+    padding: 12,
+    gap: 10,
+  },
+  centerHeading: { color: '#FFFBEB', fontSize: 14.5, fontWeight: '900', textAlign: 'center' },
+  centerSub: { color: '#E2E8F0', fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  revealRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10 },
+  tipStrip: {
+    backgroundColor: 'rgba(15,23,42,0.75)',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  tipStripTxt: { color: '#FDE68A', fontSize: 11.5, fontWeight: '700', textAlign: 'center' },
+  championCrown: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: '#FDE047',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 3,
+    borderColor: '#FFFBEB',
+  },
+  endActionsRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  cyanActionPill: {
+    minHeight: 44,
+    borderRadius: 999,
+    backgroundColor: '#38BDF8',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: 16,
   },
-  goldBtnText: { color: '#451A03', fontSize: 15, fontWeight: '900' },
+  cyanActionTxt: { color: '#082F49', fontSize: 14, fontWeight: '900' },
+  goldGlowOuter: { borderRadius: 999, overflow: 'hidden' },
+  goldGlowInner: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+  },
+  goldGlowText: { color: '#451A03', fontSize: 14, fontWeight: '900' },
+
+  // --- HAND & BOTTOM ACTION CLUSTER ---
+  handArea: { gap: 8 },
+  handFan: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+    paddingTop: 14,
+  },
+  bottomControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  chatBubbleBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(15,23,42,0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkStackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: '#FDE047',
+    borderWidth: 2,
+    borderColor: '#FFFBEB',
+    borderRadius: 16,
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+  },
+  checkStackTxt: { color: '#451A03', fontSize: 15, fontWeight: '900' },
+  roundActionPair: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  circleControlSmall: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(15,23,42,0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circlePlayBtn: {
+    minWidth: 74,
+    minHeight: 54,
+    borderRadius: 27,
+    backgroundColor: 'rgba(217,119,6,0.9)',
+    borderWidth: 2,
+    borderColor: '#FDE68A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  circleQuestionBtn: {
+    minWidth: 74,
+    minHeight: 54,
+    borderRadius: 27,
+    backgroundColor: 'rgba(15,23,42,0.85)',
+    borderWidth: 2,
+    borderColor: '#38BDF8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  bigQMark: { color: '#FFFFFF', fontSize: 18, fontWeight: '900', lineHeight: 20 },
+  circleBtnTxt: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' },
+
+  // --- MODE SELECT (f_06) ---
+  loungeScroll: { paddingHorizontal: 16, paddingBottom: 18, gap: 14 },
   backChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     alignSelf: 'flex-start',
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'rgba(15,23,42,0.72)',
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -958,13 +1335,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: '#2A1E17',
+    backgroundColor: 'rgba(15,23,42,0.84)',
     borderRadius: 20,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.15)',
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.2)',
     padding: 16,
   },
-  modeCardSelected: { borderColor: '#F59E0B', backgroundColor: '#3E2616' },
+  modeCardSelectedCyan: { borderColor: '#22D3EE' },
+  modeCardSelectedAmber: { borderColor: '#FDE047' },
   modeCardIcon: {
     width: 52,
     height: 52,
@@ -974,271 +1352,69 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   modeCardTitle: { color: '#FFFBEB', fontSize: 17, fontWeight: '900' },
-  modeCardSub: { color: '#D6C4B0', fontSize: 12.5, fontWeight: '600', marginTop: 2 },
-  tableScroll: { paddingHorizontal: 14, paddingBottom: 14, gap: 10 },
-  roomBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.35)',
-    padding: 10,
-  },
-  roomCodeTitle: { color: '#FFFBEB', fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] },
-  roomModeSub: { color: '#D6C4B0', fontSize: 11.5, fontWeight: '700' },
-  themeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(26,17,12,0.75)',
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.45)',
-  },
-  themeEyebrow: { color: '#F59E0B', fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
-  themeWord: { color: '#FFFBEB', fontSize: 14, fontWeight: '900' },
-  timerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  timerPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(26,17,12,0.85)',
-    borderWidth: 1,
-    borderColor: '#F59E0B',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  timerText: { color: '#FDE68A', fontWeight: '900', fontSize: 13, fontVariant: ['tabular-nums'] },
-  turnHint: { color: '#F5E7D3', fontSize: 12.5, fontWeight: '700', flex: 1 },
+  modeCardSub: { color: '#CBD5E1', fontSize: 12.5, fontWeight: '600', marginTop: 2 },
+
+  // --- SHARED ---
   errorPill: {
-    backgroundColor: 'rgba(185,28,28,0.3)',
+    backgroundColor: 'rgba(185,28,28,0.82)',
     borderWidth: 1,
-    borderColor: '#F87171',
+    borderColor: '#FCA5A5',
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 6,
   },
-  errorText: { color: '#FECACA', fontSize: 12.5, fontWeight: '700' },
-  roundTable: {
-    borderRadius: 28,
-    borderWidth: 3,
-    borderColor: '#8B5A2B',
-    padding: 14,
-    gap: 14,
-  },
-  roundTableSpectator: {
-    borderColor: '#38BDF8',
-    opacity: 0.9,
-  },
+  errorText: { color: '#FEF2F2', fontSize: 12, fontWeight: '800', textAlign: 'center' },
   sfxPill: {
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(245,158,11,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.4)',
+    backgroundColor: 'rgba(15,23,42,0.75)',
     borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(253,224,71,0.4)',
     paddingHorizontal: 10,
-    paddingVertical: 3,
+    paddingVertical: 2,
   },
-  sfxText: { color: '#FDE68A', fontSize: 11.5, fontWeight: '800' },
-  penaltyBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(185,28,28,0.42)',
-    borderWidth: 1.5,
-    borderColor: '#F59E0B',
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  penaltyBannerText: { color: '#FFFBEB', fontSize: 12.5, fontWeight: '900', flex: 1 },
-  penaltyLifePill: {
-    backgroundColor: '#1A110C',
-    color: '#4ADE80',
-    fontSize: 11.5,
-    fontWeight: '900',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    fontVariant: ['tabular-nums'],
-  },
-  spectatorBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(14,116,144,0.42)',
-    borderWidth: 1,
-    borderColor: '#38BDF8',
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  spectatorText: { color: '#E0F2FE', fontSize: 12, fontWeight: '800' },
-  championCrown: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#FDE047',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: '#FFFBEB',
-  },
-  endActionsRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  matchAgainPill: {
-    minHeight: 50,
-    borderRadius: 999,
-    backgroundColor: '#38BDF8',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-  },
-  matchAgainPillText: { color: '#082F49', fontSize: 14.5, fontWeight: '900' },
-  boomFlashOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#EF4444',
-  },
-  seatRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
-  seatCard: {
-    flex: 1,
-    backgroundColor: 'rgba(26,17,12,0.72)',
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: 'rgba(245,158,11,0.28)',
-    padding: 10,
-    alignItems: 'center',
-    gap: 4,
-  },
-  seatCardTurn: { borderColor: '#FDE047', backgroundColor: 'rgba(69,26,3,0.88)' },
-  seatCardOut: { opacity: 0.5 },
-  seatAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 2,
-    backgroundColor: '#2A1E17',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  seatEmptyCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: 'rgba(245,158,11,0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  seatEmptyText: { color: 'rgba(245,231,211,0.65)', fontSize: 11, fontWeight: '700' },
-  seatName: { color: '#FFFBEB', fontSize: 12.5, fontWeight: '800' },
-  seatMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  ownerBadge: { backgroundColor: '#F59E0B', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 },
-  ownerText: { color: '#451A03', fontSize: 9.5, fontWeight: '900' },
-  outText: { color: '#F87171', fontSize: 10.5, fontWeight: '900' },
-  fuseDots: { flexDirection: 'row', gap: 4 },
-  dotMini: { width: 8, height: 8, borderRadius: 4, borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)' },
-  handCountText: { color: '#FDE68A', fontSize: 10.5, fontWeight: '700' },
-  tableCenter: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(20,13,9,0.52)',
-    borderRadius: 18,
-    padding: 12,
-    gap: 8,
-  },
-  centerHeading: { color: '#FFFBEB', fontSize: 14.5, fontWeight: '900', textAlign: 'center' },
-  centerSub: { color: '#D6C4B0', fontSize: 12, textAlign: 'center', fontWeight: '600' },
-  strangerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  strangerLabel: { color: '#F5E7D3', fontSize: 12, fontWeight: '700' },
-  revealRow: { flexDirection: 'row', gap: 8, justifyContent: 'center' },
-  wireBtns: { flexDirection: 'row', gap: 8 },
-  wireCutBtn: {
-    backgroundColor: '#1A110C',
-    borderWidth: 2,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    alignItems: 'center',
-    gap: 5,
-  },
-  wireSwatch: { width: 28, height: 6, borderRadius: 3 },
-  wireBtnText: { color: '#FFFBEB', fontSize: 11.5, fontWeight: '800' },
-  handArea: { gap: 10, marginTop: 2 },
-  handCards: { flexDirection: 'row', justifyContent: 'center', gap: 6, paddingTop: 12 },
-  actionRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  frostedBtn: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.4)',
-    borderRadius: 999,
-    paddingHorizontal: 14,
-  },
-  frostedBtnText: { color: '#FEF3C7', fontWeight: '800', fontSize: 13 },
-  questionBtn: {
-    minHeight: 48,
-    borderRadius: 999,
-    backgroundColor: 'rgba(239,68,68,0.28)',
-    borderWidth: 1.5,
-    borderColor: '#F87171',
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-  },
-  questionBtnText: { color: '#FEE2E2', fontWeight: '900', fontSize: 13 },
-  bulletBox: {
-    backgroundColor: 'rgba(26,17,12,0.82)',
+  sfxText: { color: '#FDE68A', fontSize: 11, fontWeight: '800' },
+  bulletOverlay: {
+    backgroundColor: 'rgba(15,23,42,0.88)',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.25)',
+    borderColor: 'rgba(255,255,255,0.2)',
     padding: 8,
-    gap: 6,
+    gap: 5,
   },
-  bulletList: { gap: 2 },
-  bulletLine: { color: '#F5E7D3', fontSize: 12 },
+  bulletLine: { color: '#F1F5F9', fontSize: 11.5 },
   bulletInputRow: { flexDirection: 'row', gap: 8 },
   bulletInput: {
     flex: 1,
-    minHeight: 38,
+    minHeight: 36,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'rgba(255,255,255,0.1)',
     paddingHorizontal: 12,
-    color: '#FFFBEB',
-    fontSize: 13,
+    color: '#FFFFFF',
+    fontSize: 12.5,
   },
   bulletSend: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#F59E0B',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FDE047',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  adWrap: { paddingHorizontal: 12, paddingBottom: 6 },
+  adWrap: { paddingHorizontal: 10, paddingBottom: 4 },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(10,6,4,0.8)',
+    backgroundColor: 'rgba(10,6,4,0.78)',
     justifyContent: 'center',
     paddingHorizontal: 22,
   },
   partyModal: {
     borderRadius: 22,
     borderWidth: 1.5,
-    borderColor: 'rgba(245,158,11,0.45)',
+    borderColor: 'rgba(56,189,248,0.45)',
     padding: 18,
     gap: 12,
   },
@@ -1246,14 +1422,18 @@ const styles = StyleSheet.create({
     minHeight: 46,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.4)',
+    borderColor: 'rgba(56,189,248,0.45)',
     backgroundColor: 'rgba(255,255,255,0.08)',
     paddingHorizontal: 14,
-    color: '#FFFBEB',
-    fontWeight: '800',
+    color: '#FFFFFF',
+    fontWeight: '900',
     fontSize: 16,
     letterSpacing: 2,
     textAlign: 'center',
   },
   modalCancel: { alignSelf: 'center', paddingVertical: 6 },
+  boomFlashOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#EF4444',
+  },
 });

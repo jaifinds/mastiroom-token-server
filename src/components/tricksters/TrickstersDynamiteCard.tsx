@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 
 interface TrickstersDynamiteCardProps {
@@ -13,14 +14,18 @@ interface TrickstersDynamiteCardProps {
 }
 
 const WIRES = [
-  { index: 0, label: 'Red', color: '#EF4444', soft: 'rgba(239,68,68,0.2)' },
-  { index: 1, label: 'Blue', color: '#3B82F6', soft: 'rgba(59,130,246,0.2)' },
-  { index: 2, label: 'Yellow', color: '#EAB308', soft: 'rgba(234,179,8,0.2)' },
+  { index: 0, label: 'Red', color: '#EF4444', soft: 'rgba(239,68,68,0.28)' },
+  { index: 1, label: 'Blue', color: '#3B82F6', soft: 'rgba(59,130,246,0.28)' },
+  { index: 2, label: 'Yellow', color: '#EAB308', soft: 'rgba(234,179,8,0.28)' },
 ] as const;
 
 /**
- * Original copyright-safe 3-fuse dynamite prop with interactive red/blue/yellow wires,
- * glowing 3/3 indicator lights, pliers snip confirmation, and explosion shake animation.
+ * 3D-shaded 3-cylinder dynamite prop matching f_19 & f_25:
+ * - Intact lights glow vibrant GREEN (#22C55E).
+ * - Armed/selected warning blinks AMBER.
+ * - On lethal detonation (`exploded === true`), ALL 3 lights snap SOLID RED (#EF4444)
+ *   with an expanding shockwave ring (matching frame f_25!).
+ * - Interactive Red / Blue / Yellow wires with animated pliers snip confirmation.
  */
 export function TrickstersDynamiteCard({
   targetName,
@@ -33,15 +38,27 @@ export function TrickstersDynamiteCard({
 }: TrickstersDynamiteCardProps) {
   const [selectedWire, setSelectedWire] = useState<number | null>(null);
   const pliersAnim = useRef(new Animated.Value(0)).current;
+  const ringAnim = useRef(new Animated.Value(0)).current;
   const remaining = Math.max(0, 3 - fusesCut);
 
   useEffect(() => {
-    Animated.timing(pliersAnim, {
+    Animated.spring(pliersAnim, {
       toValue: selectedWire !== null ? 1 : 0,
-      duration: 180,
+      friction: 6,
       useNativeDriver: true,
     }).start();
   }, [pliersAnim, selectedWire]);
+
+  useEffect(() => {
+    if (!exploded) {
+      ringAnim.setValue(0);
+      return;
+    }
+    Animated.sequence([
+      Animated.timing(ringAnim, { toValue: 1, duration: 480, useNativeDriver: true }),
+      Animated.timing(ringAnim, { toValue: 0, duration: 220, useNativeDriver: true }),
+    ]).start();
+  }, [exploded, ringAnim]);
 
   const handleConfirmSnip = () => {
     if (selectedWire === null || cutWireIndices.includes(selectedWire) || isBusy) return;
@@ -54,38 +71,81 @@ export function TrickstersDynamiteCard({
     <View style={styles.wrap}>
       <Text style={styles.heading}>
         {exploded
-          ? `BOOM! ${targetName} was eliminated`
-          : `${targetName}: Cut 1 Fuse (${remaining}/3 left)`}
+          ? `BOOM! ${targetName} eliminated`
+          : `${targetName}: Cut 1 Fuse (${remaining}/3)`}
       </Text>
 
-      {/* 3-Cylinder Dynamite Prop + 3 Fuse Lights */}
-      <View style={styles.bombBox}>
-        <View style={styles.sticksRow}>
-          <View style={styles.stick} />
-          <View style={styles.stick} />
-          <View style={styles.stick} />
-        </View>
-        <View style={styles.strap}>
-          <View style={styles.lightsRow}>
+      <View style={styles.bombWrap}>
+        {/* Expanding shockwave ring on detonation */}
+        {exploded ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.shockRing,
+              {
+                opacity: ringAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 0.85] }),
+                transform: [
+                  { scale: ringAnim.interpolate({ inputRange: [0, 1], outputRange: [0.5, 2.2] }) },
+                ],
+              },
+            ]}
+          />
+        ) : null}
+
+        <View style={styles.bombBox}>
+          {/* Curved colored wire loops emerging above the sticks */}
+          <View style={styles.wireArcRow}>
+            {WIRES.map((wire) => {
+              const cut = cutWireIndices.includes(wire.index);
+              return (
+                <View
+                  key={wire.color}
+                  style={[
+                    styles.wireTopLoop,
+                    {
+                      borderColor: wire.color,
+                      opacity: cut ? 0.2 : 0.95,
+                    },
+                  ]}
+                />
+              );
+            })}
+          </View>
+
+          <View style={styles.sticksRow}>
             {[0, 1, 2].map((i) => (
-              <View
+              <LinearGradient
                 key={i}
-                style={[
-                  styles.light,
-                  exploded
-                    ? styles.lightBoom
-                    : i < remaining
-                      ? styles.lightAlive
-                      : styles.lightDead,
-                ]}
+                colors={['#DC2626', '#991B1B', '#7F1D1D']}
+                style={styles.stick}
               />
             ))}
           </View>
+
+          <View style={styles.strap}>
+            <View style={styles.lightsRow}>
+              {[0, 1, 2].map((i) => (
+                <View
+                  key={i}
+                  style={[
+                    styles.light,
+                    exploded
+                      ? styles.lightBoom
+                      : i < remaining
+                        ? styles.lightAlive
+                        : styles.lightDead,
+                  ]}
+                />
+              ))}
+            </View>
+          </View>
+          <Text style={styles.caption}>
+            {exploded ? 'LIVE WIRE CUT!' : '1 live wire • Cut carefully'}
+          </Text>
         </View>
-        <Text style={styles.caption}>1 of 3 wires is live — nobody knows which!</Text>
       </View>
 
-      {/* 3 Colored Wires (Red / Blue / Yellow) */}
+      {/* Interactive Wire Select Buttons */}
       <View style={styles.wiresRow}>
         {WIRES.map((wire) => {
           const alreadyCut = cutWireIndices.includes(wire.index);
@@ -100,42 +160,27 @@ export function TrickstersDynamiteCard({
               style={[
                 styles.wireBtn,
                 {
-                  borderColor: alreadyCut ? 'rgba(255,255,255,0.2)' : wire.color,
-                  backgroundColor: isSelected ? wire.soft : '#1A110C',
-                  opacity: alreadyCut ? 0.38 : 1,
+                  borderColor: alreadyCut ? 'rgba(255,255,255,0.18)' : wire.color,
+                  backgroundColor: isSelected ? wire.soft : 'rgba(20,14,10,0.9)',
+                  opacity: alreadyCut ? 0.36 : 1,
                 },
               ]}
             >
-              <View
-                style={[
-                  styles.wireArc,
-                  {
-                    backgroundColor: wire.color,
-                    opacity: alreadyCut ? 0.35 : 1,
-                  },
-                ]}
-              />
-              {alreadyCut ? (
-                <Text style={styles.snippedTag}>CUT</Text>
-              ) : (
-                <Text style={styles.wireLabel}>{wire.label}</Text>
-              )}
+              <View style={[styles.wireSwatch, { backgroundColor: wire.color }]} />
+              <Text style={styles.wireLabel}>{alreadyCut ? 'CUT' : wire.label}</Text>
             </Pressable>
           );
         })}
       </View>
 
-      {/* Animated Pliers Snip Confirmation */}
       {isTarget && !exploded ? (
         <Animated.View
           style={[
-            styles.cutActionWrap,
+            styles.cutWrap,
             {
-              opacity: pliersAnim.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] }),
+              opacity: pliersAnim.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }),
               transform: [
-                {
-                  translateY: pliersAnim.interpolate({ inputRange: [0, 1], outputRange: [4, 0] }),
-                },
+                { scale: pliersAnim.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1.02] }) },
               ],
             },
           ]}
@@ -145,22 +190,24 @@ export function TrickstersDynamiteCard({
             onPress={handleConfirmSnip}
             accessibilityRole="button"
             accessibilityLabel="Cut selected wire"
-            style={[
-              styles.cutBtn,
-              selectedWire === null && { opacity: 0.5 },
-            ]}
+            style={[styles.cutBtn, selectedWire === null && { opacity: 0.5 }]}
           >
-            <Ionicons name="cut-outline" size={18} color="#451A03" />
-            <Text style={styles.cutBtnText}>
-              {selectedWire === null
-                ? 'Select a wire to cut'
-                : `Snip ${WIRES[selectedWire].label} Wire`}
-            </Text>
+            <LinearGradient
+              colors={['#FFD54F', '#F59E0B', '#D97706']}
+              style={styles.cutBtnInner}
+            >
+              <Ionicons name="cut" size={18} color="#451A03" />
+              <Text style={styles.cutBtnText}>
+                {selectedWire === null
+                  ? 'Tap a wire to aim pliers'
+                  : `Snip ${WIRES[selectedWire].label} Wire`}
+              </Text>
+            </LinearGradient>
           </Pressable>
         </Animated.View>
       ) : (
         <Text style={styles.waitCopy}>
-          Waiting for {targetName} to choose a wire...
+          {exploded ? 'Transitioning table...' : `Waiting for ${targetName} to snip a wire...`}
         </Text>
       )}
     </View>
@@ -168,70 +215,100 @@ export function TrickstersDynamiteCard({
 }
 
 const styles = StyleSheet.create({
-  wrap: { width: '100%', alignItems: 'center', gap: 10 },
-  heading: { color: '#FEF3C7', fontSize: 14, fontWeight: '900', textAlign: 'center' },
+  wrap: { width: '100%', alignItems: 'center', gap: 8 },
+  heading: { color: '#FFFBEB', fontSize: 13.5, fontWeight: '900', textAlign: 'center' },
+  bombWrap: { width: '100%', alignItems: 'center', justifyContent: 'center' },
+  shockRing: {
+    position: 'absolute',
+    width: 110,
+    height: 110,
+    borderRadius: 55,
+    borderWidth: 5,
+    borderColor: '#FDE047',
+  },
   bombBox: {
     width: '100%',
-    backgroundColor: '#1E140E',
+    backgroundColor: 'rgba(15,23,42,0.8)',
     borderRadius: 16,
     borderWidth: 1.5,
-    borderColor: 'rgba(239,68,68,0.45)',
-    paddingVertical: 12,
+    borderColor: 'rgba(248,113,113,0.48)',
+    paddingTop: 14,
+    paddingBottom: 10,
     paddingHorizontal: 14,
     alignItems: 'center',
-    gap: 6,
   },
-  sticksRow: { flexDirection: 'row', gap: 6 },
-  stick: {
+  wireArcRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: -4,
+    zIndex: 0,
+  },
+  wireTopLoop: {
     width: 24,
-    height: 46,
+    height: 16,
+    borderTopLeftRadius: 12,
+    borderTopRightRadius: 12,
+    borderWidth: 3,
+    borderBottomWidth: 0,
+  },
+  sticksRow: { flexDirection: 'row', gap: 6, zIndex: 1 },
+  stick: {
+    width: 26,
+    height: 44,
     borderRadius: 6,
-    backgroundColor: '#B91C1C',
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: '#FCA5A5',
   },
   strap: {
-    marginTop: -30,
-    backgroundColor: '#18181B',
+    zIndex: 2,
+    marginTop: -29,
+    backgroundColor: '#09090B',
     borderRadius: 8,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: '#52525B',
     paddingHorizontal: 14,
     paddingVertical: 6,
   },
   lightsRow: { flexDirection: 'row', gap: 10 },
-  light: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    borderWidth: 1.5,
+  light: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5 },
+  lightAlive: {
+    backgroundColor: '#22C55E',
+    borderColor: '#DCFCE7',
+    shadowColor: '#22C55E',
+    shadowOpacity: 0.9,
+    shadowRadius: 6,
+    elevation: 4,
   },
-  lightAlive: { backgroundColor: '#22C55E', borderColor: '#DCFCE7' },
   lightDead: { backgroundColor: '#27272A', borderColor: '#52525B' },
-  lightBoom: { backgroundColor: '#EF4444', borderColor: '#FEF08A' },
-  caption: { color: '#D6C4B0', fontSize: 11, fontWeight: '700', marginTop: 10 },
-  wiresRow: { flexDirection: 'row', gap: 10, width: '100%' },
+  lightBoom: {
+    backgroundColor: '#EF4444',
+    borderColor: '#FEF08A',
+    shadowColor: '#EF4444',
+    shadowOpacity: 1,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  caption: { color: '#FDE68A', fontSize: 10.5, fontWeight: '800', marginTop: 10 },
+  wiresRow: { flexDirection: 'row', gap: 8, width: '100%' },
   wireBtn: {
     flex: 1,
     borderWidth: 2,
     borderRadius: 12,
-    paddingVertical: 10,
+    paddingVertical: 8,
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
   },
-  wireArc: { width: 30, height: 6, borderRadius: 3 },
-  wireLabel: { color: '#FFFBEB', fontSize: 12, fontWeight: '900' },
-  snippedTag: { color: '#94A3B8', fontSize: 11, fontWeight: '900' },
-  cutActionWrap: { width: '100%' },
-  cutBtn: {
-    minHeight: 44,
-    borderRadius: 999,
-    backgroundColor: '#F59E0B',
+  wireSwatch: { width: 26, height: 5, borderRadius: 3 },
+  wireLabel: { color: '#FFFBEB', fontSize: 11.5, fontWeight: '900' },
+  cutWrap: { width: '100%' },
+  cutBtn: { borderRadius: 999, overflow: 'hidden' },
+  cutBtnInner: {
+    minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 7,
   },
-  cutBtnText: { color: '#451A03', fontSize: 14, fontWeight: '900' },
-  waitCopy: { color: '#FDE68A', fontSize: 12, fontWeight: '700' },
+  cutBtnText: { color: '#451A03', fontSize: 13.5, fontWeight: '900' },
+  waitCopy: { color: '#E2E8F0', fontSize: 11.5, fontWeight: '700' },
 });

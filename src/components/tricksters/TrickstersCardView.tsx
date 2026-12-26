@@ -1,72 +1,74 @@
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useEffect, useRef } from 'react';
+import { Animated, Image, Pressable, StyleSheet, View } from 'react-native';
 import type { TrickstersCardKind } from '@/types/tricksters';
+
+import CARD_SUN from '../../../assets/images/tc_card_sun.jpg';
+import CARD_MOON from '../../../assets/images/tc_card_moon.jpg';
+import CARD_STAR from '../../../assets/images/tc_card_star.jpg';
+import CARD_MAGICIAN from '../../../assets/images/tc_card_magician.jpg';
+import CARD_BACK from '../../../assets/images/tc_card_back.jpg';
+
+const CARD_SOURCES: Record<TrickstersCardKind, number> = {
+  sun: CARD_SUN,
+  moon: CARD_MOON,
+  star: CARD_STAR,
+  magician: CARD_MAGICIAN,
+};
 
 interface TrickstersCardViewProps {
   kind?: TrickstersCardKind;
   faceDown?: boolean;
   selected?: boolean;
   revealStatus?: 'match' | 'bluff' | null;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+  tiltDeg?: number;
   onPress?: () => void;
 }
 
-const CARD_META: Record<
-  TrickstersCardKind,
-  {
-    label: string;
-    icon: keyof typeof Ionicons.glyphMap;
-    colors: readonly [string, string];
-    accent: string;
-    ink: string;
-  }
-> = {
-  sun: {
-    label: 'SUN',
-    icon: 'sunny',
-    colors: ['#FEF3C7', '#F59E0B'],
-    accent: '#92400E',
-    ink: '#78350F',
-  },
-  moon: {
-    label: 'MOON',
-    icon: 'moon',
-    colors: ['#DBEAFE', '#2563EB'],
-    accent: '#1E3A8A',
-    ink: '#1E3A8A',
-  },
-  star: {
-    label: 'STAR',
-    icon: 'star',
-    colors: ['#D1FAE5', '#059669'],
-    accent: '#065F46',
-    ink: '#064E3B',
-  },
-  magician: {
-    label: 'WILD',
-    icon: 'sparkles',
-    colors: ['#FCE7F3', '#9333EA'],
-    accent: '#6B21A8',
-    ink: '#581C87',
-  },
-};
-
+/**
+ * High-craft illustrated Tricksters Cafe playing card with:
+ * - Real 2D/3D painted artwork (Sun, Moon, Star, Magician Wild, Ornate Gold Card Back).
+ * - Smooth spring lift + scale + gold halo when selected in hand.
+ * - Animated 3D flip (`rotateY` perspective) between faceDown and faceUp.
+ * - Green (#22C55E) / Red (#EF4444) glowing rim during Question Reveal.
+ */
 export function TrickstersCardView({
   kind = 'sun',
   faceDown = false,
   selected = false,
   revealStatus = null,
   size = 'md',
+  tiltDeg = 0,
   onPress,
 }: TrickstersCardViewProps) {
+  const liftAnim = useRef(new Animated.Value(selected ? 1 : 0)).current;
+  const flipAnim = useRef(new Animated.Value(faceDown ? 0 : 1)).current;
+
+  useEffect(() => {
+    Animated.spring(liftAnim, {
+      toValue: selected ? 1 : 0,
+      friction: 6,
+      tension: 120,
+      useNativeDriver: true,
+    }).start();
+  }, [liftAnim, selected]);
+
+  useEffect(() => {
+    Animated.timing(flipAnim, {
+      toValue: faceDown ? 0 : 1,
+      duration: 280,
+      useNativeDriver: true,
+    }).start();
+  }, [faceDown, flipAnim]);
+
   const dims =
-    size === 'sm'
-      ? { w: 40, h: 56, icon: 18, font: 7.5 }
-      : size === 'lg'
-        ? { w: 72, h: 102, icon: 30, font: 11 }
-        : { w: 58, h: 84, icon: 24, font: 9.5 };
+    size === 'xs'
+      ? { w: 32, h: 46, r: 6 }
+      : size === 'sm'
+        ? { w: 46, h: 66, r: 8 }
+        : size === 'lg'
+          ? { w: 80, h: 116, r: 12 }
+          : { w: 64, h: 94, r: 10 };
 
   const borderColor =
     revealStatus === 'match'
@@ -76,97 +78,120 @@ export function TrickstersCardView({
         : selected
           ? '#FDE047'
           : faceDown
-            ? 'rgba(245,158,11,0.45)'
-            : '#FFF8EB';
+            ? '#B45309'
+            : '#FDE68A';
 
-  const body = faceDown ? (
-    <LinearGradient
-      colors={['#3A261A', '#1E140E']}
+  const translateY = liftAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -18] });
+  const scale = liftAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.07] });
+  const frontScaleX = flipAnim.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 0, 1] });
+  const backScaleX = flipAnim.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 0, 0] });
+
+  const inner = (
+    <Animated.View
       style={[
-        styles.card,
+        styles.wrapper,
         {
           width: dims.w,
           height: dims.h,
-          borderColor,
-          borderWidth: selected || revealStatus ? 2.5 : 1.5,
+          transform: [
+            { rotate: `${tiltDeg}deg` },
+            { translateY },
+            { scale },
+          ],
         },
+        revealStatus === 'match' && styles.glowGreen,
+        revealStatus === 'bluff' && styles.glowRed,
+        selected && styles.glowGold,
       ]}
     >
-      <View style={styles.backPattern}>
-        <Ionicons name="diamond" size={dims.icon * 0.72} color="rgba(245,158,11,0.72)" />
-      </View>
-    </LinearGradient>
-  ) : (
-    (() => {
-      const meta = CARD_META[kind];
-      return (
-        <LinearGradient
-          colors={meta.colors}
-          style={[
-            styles.card,
-            {
-              width: dims.w,
-              height: dims.h,
-              borderColor,
-              borderWidth: selected || revealStatus ? 3 : 2,
-              transform: [{ translateY: selected ? -12 : 0 }],
-            },
-          ]}
-        >
-          <Ionicons
-            name={meta.icon}
-            size={dims.icon * 0.42}
-            color={meta.accent}
-            style={styles.cornerTop}
+      {/* Card Back */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.face,
+          {
+            borderRadius: dims.r,
+            borderColor,
+            borderWidth: selected || revealStatus ? 2.5 : 1.5,
+            transform: [{ scaleX: backScaleX }],
+          },
+        ]}
+      >
+        <Image source={CARD_BACK} style={styles.img} resizeMode="cover" />
+      </Animated.View>
+
+      {/* Card Front */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.face,
+          {
+            borderRadius: dims.r,
+            borderColor,
+            borderWidth: selected || revealStatus ? 3 : 1.5,
+            transform: [{ scaleX: frontScaleX }],
+          },
+        ]}
+      >
+        <Image source={CARD_SOURCES[kind]} style={styles.img} resizeMode="cover" />
+        {revealStatus ? (
+          <View
+            style={[
+              styles.tintOverlay,
+              {
+                backgroundColor:
+                  revealStatus === 'match' ? 'rgba(34,197,94,0.22)' : 'rgba(239,68,68,0.28)',
+              },
+            ]}
           />
-          <View style={styles.centerBadge}>
-            <Ionicons name={meta.icon} size={dims.icon} color={meta.accent} />
-          </View>
-          <Text style={[styles.label, { color: meta.ink, fontSize: dims.font }]} numberOfLines={1}>
-            {meta.label}
-          </Text>
-        </LinearGradient>
-      );
-    })()
+        ) : null}
+      </Animated.View>
+    </Animated.View>
   );
 
-  if (!onPress) return body;
+  if (!onPress) return inner;
   return (
     <Pressable onPress={onPress} accessibilityRole="button">
-      {body}
+      {inner}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 5,
-    paddingHorizontal: 3,
+  wrapper: {
+    position: 'relative',
+  },
+  face: {
+    ...StyleSheet.absoluteFillObject,
     overflow: 'hidden',
+    backgroundColor: '#1E140E',
   },
-  backPattern: {
-    flex: 1,
+  img: {
     width: '100%',
-    borderRadius: 7,
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.28)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 2,
+    height: '100%',
   },
-  cornerTop: {
-    alignSelf: 'flex-start',
-    marginLeft: 2,
+  tintOverlay: {
+    ...StyleSheet.absoluteFillObject,
   },
-  centerBadge: {
-    alignItems: 'center',
-    justifyContent: 'center',
+  glowGold: {
+    shadowColor: '#FDE047',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 10,
+    elevation: 8,
   },
-  label: {
-    fontWeight: '900',
-    letterSpacing: 0.4,
+  glowGreen: {
+    shadowColor: '#22C55E',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.95,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  glowRed: {
+    shadowColor: '#EF4444',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.95,
+    shadowRadius: 10,
+    elevation: 8,
   },
 });

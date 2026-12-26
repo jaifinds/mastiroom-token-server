@@ -93,7 +93,7 @@ export function TrickstersSettingsDrawer({
             <Switch
               value={prefs.vibrationEnabled}
               onValueChange={(v) => onUpdatePrefs({ vibrationEnabled: v })}
-              trackColor={{ false: '#3F322A', true: '#F59E0B' }}
+              trackColor={{ false: '#334155', true: '#22D3EE' }}
               thumbColor="#FFFBEB"
             />
           </View>
@@ -103,7 +103,7 @@ export function TrickstersSettingsDrawer({
             <Switch
               value={prefs.blockBulletComments}
               onValueChange={(v) => onUpdatePrefs({ blockBulletComments: v })}
-              trackColor={{ false: '#3F322A', true: '#F59E0B' }}
+              trackColor={{ false: '#334155', true: '#22D3EE' }}
               thumbColor="#FFFBEB"
             />
           </View>
@@ -148,11 +148,11 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   drawer: {
-    backgroundColor: 'rgba(26,17,12,0.97)',
+    backgroundColor: 'rgba(15,33,46,0.97)',
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     borderTopWidth: 1.5,
-    borderColor: 'rgba(245,158,11,0.4)',
+    borderColor: 'rgba(56,189,248,0.4)',
     paddingHorizontal: 20,
     paddingTop: 18,
     gap: 18,
@@ -203,7 +203,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.14)',
   },
   stepSegActive: {
-    backgroundColor: '#F59E0B',
+    backgroundColor: '#22D3EE',
   },
   toggleRow: {
     flexDirection: 'row',

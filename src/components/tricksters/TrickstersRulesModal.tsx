@@ -21,7 +21,7 @@ export function TrickstersRulesModal({ visible, onClose }: TrickstersRulesModalP
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent>
       <View style={styles.backdrop}>
-        <LinearGradient colors={['#2A1E17', '#1A110C']} style={styles.sheet}>
+        <LinearGradient colors={['#183244', '#0F212E']} style={styles.sheet}>
           <View style={styles.header}>
             <View>
               <Text style={styles.eyebrow}>
@@ -169,10 +169,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   visualBox: {
-    backgroundColor: '#3E2616',
+    backgroundColor: 'rgba(15,23,42,0.72)',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.28)',
+    borderColor: 'rgba(56,189,248,0.32)',
     paddingVertical: 14,
     paddingHorizontal: 12,
     alignItems: 'center',
