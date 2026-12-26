@@ -2,6 +2,7 @@ export type TransactionKind =
   | 'daily_checkin'
   | 'rewarded_ad'
   | 'ranked_entry'
+  | 'early_exit_penalty'
   | 'match_reward'
   | 'cosmetic_purchase';
 

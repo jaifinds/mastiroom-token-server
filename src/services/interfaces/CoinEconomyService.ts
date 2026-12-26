@@ -25,6 +25,11 @@ export interface CoinEconomyService {
   claimDailyCheckIn(dateKey?: string): Promise<EconomyResult>;
   creditRewardedAd(rewardCoins: number, rewardToken: string): Promise<EconomyResult>;
   deductRankedEntryFee(roomId: string, fee: number): Promise<EconomyResult>;
+  deductEarlyExitPenalty(
+    roomId: string,
+    roundNumber: number,
+    penalty?: number,
+  ): Promise<EconomyResult>;
   creditMatchReward(roundKey: string, amount: number, description: string): Promise<EconomyResult>;
   purchaseCosmetic(itemId: string): Promise<EconomyResult>;
   equipCosmetic(itemId: string): Promise<EconomyResult>;

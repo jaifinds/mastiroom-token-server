@@ -16,6 +16,12 @@ import {
   sanitizeChatMessage,
 } from '@/security';
 import {
+  clearPersistedSession,
+  hasSeenInstallWelcome,
+  markInstallWelcomeSeen,
+  resetInstallWelcomeForTests,
+} from '@/services/storage/sessionStorage';
+import {
   AD_MESSAGES,
   MockAdvertisingService,
   MockAuthenticationService,
@@ -189,6 +195,19 @@ describe('Chat Sanitizer, Rate Limiter, Integrity Guard & Env Config', () => {
     await restarted.signOut();
     const afterSignOut = new MockAuthenticationService();
     expect(await afterSignOut.restoreSession()).toBeNull();
+  });
+
+  it('tracks install welcome flag independently of sign-out or returning account IDs', async () => {
+    resetInstallWelcomeForTests();
+    expect(await hasSeenInstallWelcome()).toBe(false);
+
+    // First login on fresh install (even for a returning/old account) triggers welcome once
+    await markInstallWelcomeSeen();
+    expect(await hasSeenInstallWelcome()).toBe(true);
+
+    // Signing out and clearing session does NOT reset the per-install welcome flag
+    await clearPersistedSession();
+    expect(await hasSeenInstallWelcome()).toBe(true);
   });
 
   it('enforces sliding-window rate limit (1 msg per 1.5s)', () => {

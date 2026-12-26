@@ -117,4 +117,31 @@ describe('CoinEconomyService Security & Validation', () => {
     }
     expect(results.localPlayerReward).toBe(results.localPlayerWon ? 20 : 0);
   });
+
+  it('deducts early-exit penalty idempotently and floors balance at 0 coins', async () => {
+    expect(ECONOMY_CONFIG.earlyExitPenaltyCoins).toBe(10);
+
+    const econ = new MockCoinEconomyService(14);
+    const first = await econ.deductEarlyExitPenalty('room-x', 1);
+    expect(first.ok).toBe(true);
+    expect(econ.getWallet().balance).toBe(4);
+    expect(econ.getWallet().transactions[0].kind).toBe('early_exit_penalty');
+    expect(econ.getWallet().transactions[0].amount).toBe(-10);
+
+    // Duplicate leave on same room+round cannot double-penalize
+    const dup = await econ.deductEarlyExitPenalty('room-x', 1);
+    expect(dup.ok).toBe(false);
+    expect(dup.errorCode).toBe('DUPLICATE_REQUEST');
+    expect(econ.getWallet().balance).toBe(4);
+
+    // Round 2 exit when balance (4c) < penalty (10c) floors strictly at 0c
+    const floored = await econ.deductEarlyExitPenalty('room-x', 2);
+    expect(floored.ok).toBe(true);
+    expect(econ.getWallet().balance).toBe(0);
+
+    // Already at 0c succeeds cleanly without going negative
+    const atZero = await econ.deductEarlyExitPenalty('room-x', 3);
+    expect(atZero.ok).toBe(true);
+    expect(econ.getWallet().balance).toBe(0);
+  });
 });

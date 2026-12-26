@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { GAME_ROOM_CONFIG, GAME_TIMERS, STAKES_CONFIG } from '@/constants';
+import { ECONOMY_CONFIG, GAME_ROOM_CONFIG, GAME_TIMERS, STAKES_CONFIG } from '@/constants';
 import { computeAgeFromDob } from '@/domain';
 import {
   RATE_LIMIT_POLICIES,
@@ -419,31 +419,48 @@ export function useGameController(
     [attachRoomSubscriptions, equippedAvatarId, equippedBadgeId, player, refreshActiveRooms],
   );
 
-  const leaveRoom = useCallback(async () => {
-    clearPhaseTimer();
-    clearAutoStartTimers();
-    clearHonorTimer();
-    const roomId = activeRoomIdRef.current;
-    if (roomId && player) {
-      await services.room.leaveRoom(roomId, player.id);
-      services.engine.clearRoomSecrets(roomId);
-    }
-    await services.voice.disconnect();
-    unsubRoomRef.current?.();
-    unsubHonorRef.current?.();
-    unsubRoomRef.current = null;
-    unsubHonorRef.current = null;
-    activeRoomIdRef.current = null;
-    setRoom(null);
-    setPrivateState(null);
-    setHonorToast(null);
-    setSelectedCategory(null);
-    setSelectedVoteTargetId(null);
-    setAutoStartCountdown(null);
-    setLevelUpFeedback(null);
-    setErrorMessage(null);
-    refreshActiveRooms();
-  }, [clearAutoStartTimers, clearHonorTimer, clearPhaseTimer, player, refreshActiveRooms]);
+  const leaveRoom = useCallback(
+    async (options?: { applyExitPenalty?: boolean }) => {
+      clearPhaseTimer();
+      clearAutoStartTimers();
+      clearHonorTimer();
+      const roomId = activeRoomIdRef.current;
+      if (roomId && player) {
+        const activeRoom = services.room.getRoomState(roomId);
+        const isMidGame =
+          activeRoom !== null &&
+          (activeRoom.phase === 'CATEGORY_VOTE' ||
+            activeRoom.phase === 'WORD_REVEAL' ||
+            activeRoom.phase === 'DISCUSSION' ||
+            activeRoom.phase === 'PLAYER_VOTE');
+        if (options?.applyExitPenalty && isMidGame) {
+          await services.economy.deductEarlyExitPenalty(
+            activeRoom.roomId,
+            activeRoom.roundNumber,
+            ECONOMY_CONFIG.earlyExitPenaltyCoins,
+          );
+        }
+        await services.room.leaveRoom(roomId, player.id);
+        services.engine.clearRoomSecrets(roomId);
+      }
+      await services.voice.disconnect();
+      unsubRoomRef.current?.();
+      unsubHonorRef.current?.();
+      unsubRoomRef.current = null;
+      unsubHonorRef.current = null;
+      activeRoomIdRef.current = null;
+      setRoom(null);
+      setPrivateState(null);
+      setHonorToast(null);
+      setSelectedCategory(null);
+      setSelectedVoteTargetId(null);
+      setAutoStartCountdown(null);
+      setLevelUpFeedback(null);
+      setErrorMessage(null);
+      refreshActiveRooms();
+    },
+    [clearAutoStartTimers, clearHonorTimer, clearPhaseTimer, player, refreshActiveRooms],
+  );
 
   const toggleReadyAndMaybeStart = useCallback(async () => {
     if (!room || !player || isTransitioning || room.phase !== 'LOBBY') return;

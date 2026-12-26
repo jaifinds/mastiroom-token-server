@@ -16,9 +16,14 @@ import {
   JoinCodeModal,
   ProfileModal,
   SubmitWordsModal,
+  WelcomeScreenModal,
 } from '@/components/modals';
 import { bootstrapProductionDrivers } from '@/services/bootstrapProduction';
 import { services } from '@/services/ServiceContainer';
+import {
+  hasSeenInstallWelcome,
+  markInstallWelcomeSeen,
+} from '@/services/storage/sessionStorage';
 import type { PlayerProfile, ProfileUpdateInput, StakeTier } from '@/types';
 
 // Wire real Firebase Auth/Firestore, LiveKit Voice, and AdMob native drivers
@@ -43,6 +48,8 @@ function SpyVoiceApp() {
   const [modeSubmitVisible, setModeSubmitVisible] = useState(false);
   const [modeEconomyVisible, setModeEconomyVisible] = useState(false);
   const [openEconomyTrigger, setOpenEconomyTrigger] = useState(0);
+  const [showWelcomeScreen, setShowWelcomeScreen] = useState(false);
+  const [welcomeCheckedThisMount, setWelcomeCheckedThisMount] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -64,12 +71,30 @@ function SpyVoiceApp() {
     };
   }, []);
 
-  // Only request UMP consent & preload rewarded ads AFTER sign-in / session restore settles
-  // so login screen never has overlapping consent/ad dialogs.
+  // Per-install Welcome screen: shown ONCE on the first successful login in a fresh
+  // install regardless of whether the account ID is new or returning. Never cleared on sign-out.
   useEffect(() => {
-    if (isRestoringSession || !player) return;
+    if (isRestoringSession || !player || welcomeCheckedThisMount) return;
+    let active = true;
+    void hasSeenInstallWelcome().then((seen) => {
+      if (!active) return;
+      setWelcomeCheckedThisMount(true);
+      if (!seen) {
+        setShowWelcomeScreen(true);
+        void markInstallWelcomeSeen();
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isRestoringSession, player, welcomeCheckedThisMount]);
+
+  // Only request UMP consent & preload rewarded ads AFTER sign-in / session restore
+  // and the one-time install Welcome screen settle so popups never stack.
+  useEffect(() => {
+    if (isRestoringSession || !player || !welcomeCheckedThisMount || showWelcomeScreen) return;
     void services.ads.requestConsentIfRequired();
-  }, [isRestoringSession, player]);
+  }, [isRestoringSession, player, showWelcomeScreen, welcomeCheckedThisMount]);
 
   const walletState = useWallet(player);
   const friendsState = useFriends(player);
@@ -247,7 +272,9 @@ function SpyVoiceApp() {
           errorMessage={game.errorMessage}
           onClearError={game.clearError}
           onClearFriendsFeedback={friendsState.clearFeedback}
-          onLeaveRoom={game.leaveRoom}
+          onLeaveRoom={(applyExitPenalty) => {
+            void game.leaveRoom({ applyExitPenalty });
+          }}
           onReadyToggle={game.toggleReadyAndMaybeStart}
           onVoteCategory={game.voteCategory}
           onContinueFromWordReveal={game.skipWordReveal}
@@ -550,6 +577,14 @@ function SpyVoiceApp() {
           void handleSignOut();
         }}
         openEconomyTrigger={openEconomyTrigger}
+      />
+      <WelcomeScreenModal
+        visible={showWelcomeScreen}
+        displayName={player.displayName}
+        onContinue={() => {
+          void markInstallWelcomeSeen();
+          setShowWelcomeScreen(false);
+        }}
       />
     </>
   );

@@ -90,7 +90,16 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
     });
 
     if (!res.ok) {
-      throw new Error(`Token server responded with HTTP ${res.status}.`);
+      let detail = '';
+      try {
+        const errPayload = (await res.json()) as { error?: unknown };
+        if (typeof errPayload?.error === 'string' && errPayload.error.trim()) {
+          detail = ` (${errPayload.error.trim()})`;
+        }
+      } catch {
+        // Ignore non-JSON error body
+      }
+      throw new Error(`Token server responded with HTTP ${res.status}${detail}.`);
     }
 
     const payload = (await res.json()) as Partial<LiveKitTokenResponse>;
@@ -98,9 +107,19 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
       throw new Error('Token server returned an invalid token payload.');
     }
 
+    const resolvedUrl =
+      typeof payload.url === 'string' && payload.url.trim()
+        ? payload.url.trim()
+        : typeof payload.serverUrl === 'string' && payload.serverUrl.trim()
+          ? payload.serverUrl.trim()
+          : this.serverUrl;
+
     return {
       token: payload.token,
-      serverUrl: typeof payload.serverUrl === 'string' ? payload.serverUrl : this.serverUrl,
+      url: resolvedUrl,
+      serverUrl: resolvedUrl,
+      roomName: payload.roomName,
+      identity: payload.identity,
     };
   }
 

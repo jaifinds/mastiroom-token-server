@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -31,6 +32,7 @@ import {
   WordRevealOverlay,
 } from '@/components/modals';
 import { BannerAdSlot } from '@/components/ui';
+import { ECONOMY_CONFIG } from '@/constants';
 import { useCountdown, useKeyboardHeight, type LevelUpFeedback } from '@/hooks';
 import { INPUT_LIMITS } from '@/security';
 import { services } from '@/services/ServiceContainer';
@@ -71,7 +73,7 @@ interface VoiceRoomScreenProps {
   errorMessage: string | null;
   onClearError: () => void;
   onClearFriendsFeedback: () => void;
-  onLeaveRoom: () => void;
+  onLeaveRoom: (applyExitPenalty?: boolean) => void;
   onReadyToggle: () => void;
   onVoteCategory: (categoryId: CategoryId) => void;
   onContinueFromWordReveal: () => void;
@@ -136,6 +138,7 @@ export function VoiceRoomScreen({
 }: VoiceRoomScreenProps) {
   const [rulesVisible, setRulesVisible] = useState(false);
   const [friendsVisible, setFriendsVisible] = useState(false);
+  const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
   const [previewPlayer, setPreviewPlayer] = useState<RoomPlayer | null>(null);
   const [copied, setCopied] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
@@ -182,6 +185,21 @@ export function VoiceRoomScreen({
     if (res.ok) {
       setChatDraft('');
     }
+  };
+
+  const isMidGameActive =
+    room.phase === 'CATEGORY_VOTE' ||
+    room.phase === 'WORD_REVEAL' ||
+    room.phase === 'DISCUSSION' ||
+    room.phase === 'PLAYER_VOTE';
+  const actualExitPenalty = Math.min(coinBalance, ECONOMY_CONFIG.earlyExitPenaltyCoins);
+
+  const handleMenuExitPress = () => {
+    if (isMidGameActive) {
+      setLeaveConfirmVisible(true);
+      return;
+    }
+    onLeaveRoom(false);
   };
 
   const localPlayer = room.players.find((p) => p.id === player.id);
@@ -265,9 +283,9 @@ export function VoiceRoomScreen({
           {/* Top Bar: Menu | Hanging Screwed Plaque | Help & Players */}
           <View style={styles.topHeader}>
             <Pressable
-              onPress={onLeaveRoom}
+              onPress={handleMenuExitPress}
               accessibilityRole="button"
-              accessibilityLabel="Leave voice room"
+              accessibilityLabel="Room menu and leave"
               style={styles.headerIconBtn}
             >
               <Ionicons name="menu" size={24} color="#E0F2FE" />
@@ -532,6 +550,52 @@ export function VoiceRoomScreen({
         />
 
         <RulesModal visible={rulesVisible} onClose={() => setRulesVisible(false)} />
+
+        {/* Mid-game exit confirmation with coin penalty disclosure */}
+        <Modal
+          visible={leaveConfirmVisible}
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+        >
+          <View style={styles.exitBackdrop}>
+            <LinearGradient
+              colors={['#1E54BF', '#113A92', '#0B245E']}
+              style={[styles.exitCard, Shadows.hero]}
+            >
+              <View style={styles.exitIconCircle}>
+                <Ionicons name="warning" size={28} color="#FDE047" />
+              </View>
+              <Text style={styles.exitTitle}>Leave Active Match?</Text>
+              <Text style={styles.exitBody}>
+                {actualExitPenalty > 0
+                  ? `Leaving mid-game costs ${actualExitPenalty} gold coins. Your balance will drop from ${coinBalance}c to ${Math.max(0, coinBalance - actualExitPenalty)}c.`
+                  : 'Leaving mid-game normally costs gold coins. Your balance is already 0c.'}
+              </Text>
+              <View style={styles.exitActions}>
+                <Pressable
+                  onPress={() => setLeaveConfirmVisible(false)}
+                  accessibilityRole="button"
+                  style={styles.exitStayBtn}
+                >
+                  <Text style={styles.exitStayText}>Stay in Game</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setLeaveConfirmVisible(false);
+                    onLeaveRoom(true);
+                  }}
+                  accessibilityRole="button"
+                  style={styles.exitConfirmBtn}
+                >
+                  <Text style={styles.exitConfirmText}>
+                    {actualExitPenalty > 0 ? `Leave (-${actualExitPenalty}c)` : 'Leave Match'}
+                  </Text>
+                </Pressable>
+              </View>
+            </LinearGradient>
+          </View>
+        </Modal>
 
         <PlayerPreviewModal
           visible={previewPlayer !== null}
@@ -808,5 +872,78 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     paddingHorizontal: Spacing.md,
     paddingBottom: 4,
+  },
+  exitBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(4,12,38,0.8)',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.lg,
+  },
+  exitCard: {
+    borderRadius: Radii.xl,
+    borderWidth: 2,
+    borderColor: 'rgba(253,224,71,0.55)',
+    padding: Spacing.xl,
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  exitIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(239,68,68,0.28)',
+    borderWidth: 2,
+    borderColor: '#FCA5A5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exitTitle: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  exitBody: {
+    color: '#E0F2FE',
+    fontSize: 13.5,
+    fontWeight: '600',
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  exitActions: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: Spacing.sm,
+    marginTop: Spacing.xs,
+  },
+  exitStayBtn: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: Radii.pill,
+    backgroundColor: '#22C55E',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.sm,
+  },
+  exitStayText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  exitConfirmBtn: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: Radii.pill,
+    backgroundColor: '#DC2626',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.sm,
+  },
+  exitConfirmText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '900',
   },
 });

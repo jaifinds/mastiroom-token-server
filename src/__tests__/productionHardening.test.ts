@@ -136,7 +136,7 @@ describe('Vercel Token Server Routing & Health Checks', () => {
     expect(opt.status).toBe(204);
   });
 
-  it('mints token on POST /api/livekit-token using Vercel pre-parsed req.body and handles 404/405', async () => {
+  it('mints token on POST /api/livekit-token with { token, url, roomName, identity } and handles bad JSON/env/404/405 without HTTP 500', async () => {
     const ok = await invokeHandler('POST', '/api/livekit-token', {
       roomName: 'MROOM1',
       participantIdentity: 'uid-real-1',
@@ -145,6 +145,25 @@ describe('Vercel Token Server Routing & Health Checks', () => {
     expect(ok.status).toBe(200);
     expect(typeof ok.json.token).toBe('string');
     expect(String(ok.json.token).split('.')).toHaveLength(3);
+    expect(ok.json.url).toBe('wss://spyvoice-fstrv9j1.livekit.cloud');
+    expect(ok.json.serverUrl).toBe('wss://spyvoice-fstrv9j1.livekit.cloud');
+    expect(ok.json.roomName).toBe('MROOM1');
+    expect(ok.json.identity).toBe('uid-real-1');
+
+    // Invalid string JSON body must return HTTP 400 (NOT unhandled HTTP 500!)
+    const badJson = await invokeHandler('POST', '/api/livekit-token', '{not-valid-json');
+    expect(badJson.status).toBe(400);
+    expect(typeof badJson.json.error).toBe('string');
+
+    // Invalid LIVEKIT_URL must return HTTP 503 JSON without leaking secrets
+    process.env.LIVEKIT_URL = 'https://wrong-protocol.example.com';
+    const badUrl = await invokeHandler('POST', '/api/livekit-token', {
+      roomName: 'MROOM1',
+      participantIdentity: 'uid-real-1',
+    });
+    expect(badUrl.status).toBe(503);
+    expect(String(badUrl.json.error)).toContain('wss://');
+    process.env.LIVEKIT_URL = 'wss://spyvoice-fstrv9j1.livekit.cloud';
 
     const notFound = await invokeHandler('GET', '/unknown');
     expect(notFound.status).toBe(404);

@@ -8,8 +8,8 @@
  *
  * Project: MastiRoom / SpyVoice (p_67rps8dczbw) | Region: EU Frankfurt | Codec: Opus + Audio RED
  */
-import crypto from 'node:crypto';
-import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import crypto from 'crypto';
+import type { IncomingMessage, ServerResponse } from 'http';
 
 const REQUIRED_ENV = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'] as const;
 const PROTO_TOKENS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -18,11 +18,24 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 
 const requestBuckets = new Map<string, number[]>();
 
+function cleanEnvValue(raw: string | undefined): string {
+  if (!raw) return '';
+  let trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function getMissingServerEnv(): string[] {
   const missing: string[] = [];
   for (const key of REQUIRED_ENV) {
-    const val = process.env[key];
-    if (!val || val.trim().length === 0) {
+    const val = cleanEnvValue(process.env[key]);
+    if (val.length === 0) {
       missing.push(key);
     }
   }
@@ -34,10 +47,14 @@ function assertServerEnv(): { url: string; apiKey: string; apiSecret: string } {
   if (missing.length > 0) {
     throw new Error(`Missing required server environment variable(s): ${missing.join(', ')}`);
   }
+  const url = cleanEnvValue(process.env.LIVEKIT_URL);
+  if (!/^wss?:\/\/.+/i.test(url)) {
+    throw new Error('LIVEKIT_URL must be a valid wss:// or ws:// URL.');
+  }
   return {
-    url: process.env.LIVEKIT_URL!.trim(),
-    apiKey: process.env.LIVEKIT_API_KEY!.trim(),
-    apiSecret: process.env.LIVEKIT_API_SECRET!.trim(),
+    url,
+    apiKey: cleanEnvValue(process.env.LIVEKIT_API_KEY),
+    apiSecret: cleanEnvValue(process.env.LIVEKIT_API_SECRET),
   };
 }
 
@@ -80,6 +97,8 @@ export interface LiveKitTokenRequest {
   roomName: string;
   participantIdentity: string;
   participantName: string;
+  identity?: string;
+  name?: string;
   canPublish?: boolean;
   ttlSeconds?: number;
 }
@@ -110,7 +129,8 @@ export function sanitizeTokenInput(req: LiveKitTokenRequest): {
 }
 
 /**
- * Mints an HS256 LiveKit AccessToken JWT using Node crypto (zero external deps).
+ * Mints an HS256 LiveKit AccessToken JWT using Node crypto (zero external deps,
+ * zero ESM/CJS mismatch crashes on Vercel Serverless / Node).
  * Strictly audio-only microphone publishing (`canPublishSources: ['microphone']`).
  */
 export function mintLiveKitAudioToken(req: LiveKitTokenRequest): string {
@@ -144,21 +164,47 @@ export function mintLiveKitAudioToken(req: LiveKitTokenRequest): string {
 }
 
 function sendJson(res: ServerResponse, status: number, body: Record<string, unknown>): void {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
+  if (!res.headersSent) {
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+  }
   res.end(JSON.stringify(body));
+}
+
+function parseJsonStringSafe(raw: string): Promise<Partial<LiveKitTokenRequest>> {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return Promise.reject(new Error('Empty JSON request body.'));
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return Promise.reject(new Error('JSON request body must be an object.'));
+    }
+    return Promise.resolve(parsed as Partial<LiveKitTokenRequest>);
+  } catch {
+    return Promise.reject(new Error('Invalid JSON payload.'));
+  }
 }
 
 function readJsonBody(
   req: IncomingMessage & { body?: unknown },
 ): Promise<Partial<LiveKitTokenRequest>> {
-  // Vercel Serverless Functions often pre-parse req.body before calling the handler.
+  // Vercel Serverless Functions may pre-parse req.body as object, string, or Buffer.
   if (req.body !== undefined && req.body !== null) {
-    if (typeof req.body === 'string') {
-      return Promise.resolve(JSON.parse(req.body) as Partial<LiveKitTokenRequest>);
+    if (Buffer.isBuffer(req.body)) {
+      return parseJsonStringSafe(req.body.toString('utf8'));
     }
-    if (typeof req.body === 'object') {
+    if (typeof req.body === 'string') {
+      return parseJsonStringSafe(req.body);
+    }
+    if (typeof req.body === 'object' && !Array.isArray(req.body)) {
       return Promise.resolve(req.body as Partial<LiveKitTokenRequest>);
     }
+    return Promise.reject(new Error('JSON request body must be an object.'));
+  }
+
+  if (typeof req.on !== 'function') {
+    return Promise.reject(new Error('Empty JSON request body.'));
   }
 
   return new Promise((resolve, reject) => {
@@ -171,22 +217,16 @@ function readJsonBody(
       if (rawBody.length > 8192) {
         settled = true;
         reject(new Error('Request body too large.'));
-        req.destroy();
+        if (typeof req.destroy === 'function') {
+          req.destroy();
+        }
       }
     });
 
     req.on('end', () => {
       if (settled) return;
       settled = true;
-      if (!rawBody.trim()) {
-        reject(new Error('Empty JSON request body.'));
-        return;
-      }
-      try {
-        resolve(JSON.parse(rawBody) as Partial<LiveKitTokenRequest>);
-      } catch {
-        reject(new Error('Invalid JSON payload.'));
-      }
+      void parseJsonStringSafe(rawBody).then(resolve, reject);
     });
 
     req.on('error', (err) => {
@@ -212,92 +252,134 @@ function normalizePathname(rawUrl: string | undefined): string {
  * Handles:
  * - OPTIONS * (CORS preflight) -> 204
  * - GET / | /health | /api/health | /api/livekit-token -> 200 health JSON
- * - POST /api/livekit-token | / -> 200 { token, serverUrl }
+ * - POST /api/livekit-token | / -> 200 { token, url, serverUrl, roomName, identity }
  */
 export function handleRequest(
   req: IncomingMessage & { body?: unknown },
   res: ServerResponse,
 ): void {
-  res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Access-Control-Allow-Origin', process.env.ALLOWED_ORIGIN ?? '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  try {
+    if (!res.headersSent) {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Access-Control-Allow-Origin', cleanEnvValue(process.env.ALLOWED_ORIGIN) || '*');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    }
 
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204);
-    res.end();
-    return;
-  }
+    if (req.method === 'OPTIONS') {
+      if (!res.headersSent) {
+        res.writeHead(204);
+      }
+      res.end();
+      return;
+    }
 
-  const pathname = normalizePathname(req.url);
-  const isHealthRoute =
-    pathname === '/' ||
-    pathname === '/health' ||
-    pathname === '/api/health' ||
-    pathname === '/api/livekit-token';
+    const pathname = normalizePathname(req.url);
+    const isHealthRoute =
+      pathname === '/' ||
+      pathname === '/health' ||
+      pathname === '/api/health' ||
+      pathname === '/api/livekit-token';
 
-  if (req.method === 'GET' && isHealthRoute) {
+    if (req.method === 'GET' && isHealthRoute) {
+      const missingEnv = getMissingServerEnv();
+      const rawUrl = cleanEnvValue(process.env.LIVEKIT_URL);
+      const urlValid = rawUrl.length === 0 || /^wss?:\/\/.+/i.test(rawUrl);
+      sendJson(res, 200, {
+        ok: true,
+        service: 'mastiroom-livekit-token',
+        endpoint: '/api/livekit-token',
+        envConfigured: missingEnv.length === 0 && urlValid,
+        missingEnv,
+        urlValid,
+      });
+      return;
+    }
+
+    const isTokenRoute = pathname === '/api/livekit-token' || pathname === '/';
+    if (!isTokenRoute) {
+      sendJson(res, 404, { error: `Route not found: ${pathname}` });
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: `Method ${req.method ?? 'UNKNOWN'} not allowed. Use POST.` });
+      return;
+    }
+
     const missingEnv = getMissingServerEnv();
-    sendJson(res, 200, {
-      ok: true,
-      service: 'mastiroom-livekit-token',
-      endpoint: '/api/livekit-token',
-      envConfigured: missingEnv.length === 0,
-      missingEnv,
-    });
-    return;
-  }
-
-  const isTokenRoute = pathname === '/api/livekit-token' || pathname === '/';
-  if (!isTokenRoute) {
-    sendJson(res, 404, { error: `Route not found: ${pathname}` });
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: `Method ${req.method ?? 'UNKNOWN'} not allowed. Use POST.` });
-    return;
-  }
-
-  const missingEnv = getMissingServerEnv();
-  if (missingEnv.length > 0) {
-    sendJson(res, 503, {
-      error: `Token server is missing environment variable(s): ${missingEnv.join(', ')}`,
-    });
-    return;
-  }
-
-  const forwarded = req.headers['x-forwarded-for'];
-  const clientIp = Array.isArray(forwarded)
-    ? forwarded[0]
-    : (forwarded?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown');
-
-  if (!checkTokenRateLimit(`ip:${clientIp}`)) {
-    sendJson(res, 429, { error: 'Too many token requests. Try again shortly.' });
-    return;
-  }
-
-  void readJsonBody(req)
-    .then((parsed) => {
-      const { url } = assertServerEnv();
-      const token = mintLiveKitAudioToken({
-        roomName: String(parsed.roomName ?? ''),
-        participantIdentity: String(parsed.participantIdentity ?? ''),
-        participantName: String(parsed.participantName ?? ''),
-        canPublish: parsed.canPublish !== false,
+    if (missingEnv.length > 0) {
+      sendJson(res, 503, {
+        error: `Token server is missing environment variable(s): ${missingEnv.join(', ')}`,
       });
-      sendJson(res, 200, { token, serverUrl: url });
-    })
-    .catch((err) => {
-      sendJson(res, 400, {
-        error: err instanceof Error ? err.message : 'Unable to mint LiveKit token.',
+      return;
+    }
+
+    let env: { url: string; apiKey: string; apiSecret: string };
+    try {
+      env = assertServerEnv();
+    } catch (err) {
+      sendJson(res, 503, {
+        error: err instanceof Error ? err.message : 'LiveKit server configuration is invalid.',
       });
-    });
+      return;
+    }
+
+    const forwarded = req.headers?.['x-forwarded-for'];
+    const clientIp = Array.isArray(forwarded)
+      ? forwarded[0]
+      : (forwarded?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown');
+
+    if (!checkTokenRateLimit(`ip:${clientIp}`)) {
+      sendJson(res, 429, { error: 'Too many token requests. Try again shortly.' });
+      return;
+    }
+
+    void readJsonBody(req)
+      .then((parsed) => {
+        const rawRoom = String(parsed.roomName ?? '');
+        const rawIdentity = String(parsed.participantIdentity ?? parsed.identity ?? '');
+        const rawName = String(parsed.participantName ?? parsed.name ?? rawIdentity);
+        const { room, identity, name } = sanitizeTokenInput({
+          roomName: rawRoom,
+          participantIdentity: rawIdentity,
+          participantName: rawName,
+        });
+        const token = mintLiveKitAudioToken({
+          roomName: room,
+          participantIdentity: identity,
+          participantName: name,
+          canPublish: parsed.canPublish !== false,
+        });
+        sendJson(res, 200, {
+          token,
+          url: env.url,
+          serverUrl: env.url,
+          roomName: room,
+          identity,
+        });
+      })
+      .catch((err) => {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Unable to mint LiveKit token.',
+        });
+      });
+  } catch {
+    // Final safety barrier: never crash unhandled or leak secrets/stack traces
+    sendJson(res, 500, { error: 'Internal token server error.' });
+  }
 }
 
 export default handleRequest;
 
-if (typeof require !== 'undefined' && require.main === module) {
+// Only start standalone HTTP server when invoked directly via Node CLI (never on Vercel)
+if (
+  typeof require !== 'undefined' &&
+  typeof module !== 'undefined' &&
+  require.main === module
+) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const http = require('http') as typeof import('http');
   const port = Number(process.env.PORT ?? 8787);
   const server = http.createServer(handleRequest);
   server.listen(port, () => {

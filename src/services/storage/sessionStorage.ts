@@ -2,6 +2,8 @@ import type AsyncStorageMod from '@react-native-async-storage/async-storage';
 import type { PlayerProfile } from '@/types';
 
 const SESSION_KEY = '@mastiroom:auth_session_v1';
+// Separate per-install key (never cleared on signOut or account switch)
+const INSTALL_WELCOME_KEY = '@mastiroom:install_welcome_seen_v1';
 
 interface StorageLike {
   getItem(key: string): Promise<string | null>;
@@ -10,6 +12,7 @@ interface StorageLike {
 }
 
 let inMemoryFallback: string | null = null;
+let inMemoryInstallWelcomeSeen = false;
 
 function getAsyncStorage(): StorageLike | null {
   if (process.env.NODE_ENV === 'test') {
@@ -62,8 +65,38 @@ export async function clearPersistedSession(): Promise<void> {
   const storage = getAsyncStorage();
   if (!storage) return;
   try {
+    // Intentionally preserves INSTALL_WELCOME_KEY so welcome screen shows once per install.
     await storage.removeItem(SESSION_KEY);
   } catch {
     // Ignore storage clear errors during sign-out
   }
+}
+
+export async function hasSeenInstallWelcome(): Promise<boolean> {
+  const storage = getAsyncStorage();
+  if (!storage) {
+    return inMemoryInstallWelcomeSeen;
+  }
+  try {
+    const raw = await storage.getItem(INSTALL_WELCOME_KEY);
+    return raw === 'true';
+  } catch {
+    return inMemoryInstallWelcomeSeen;
+  }
+}
+
+export async function markInstallWelcomeSeen(): Promise<void> {
+  inMemoryInstallWelcomeSeen = true;
+  const storage = getAsyncStorage();
+  if (!storage) return;
+  try {
+    await storage.setItem(INSTALL_WELCOME_KEY, 'true');
+  } catch {
+    // Ignore storage write failure; in-memory flag prevents repeat in current session
+  }
+}
+
+/** Test-only helper to reset the per-install welcome flag in Jest. */
+export function resetInstallWelcomeForTests(): void {
+  inMemoryInstallWelcomeSeen = false;
 }

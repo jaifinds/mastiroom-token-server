@@ -19,6 +19,7 @@ export const ECONOMY_CONFIG = {
   rewardedAdCoins: REWARDED_AD_STREAK_CONFIG.rewardsByStep[0],
   classicEntryFee: STAKES_CONFIG.classic.entryFee,
   rankedEntryFee: STAKES_CONFIG.ranked.entryFee,
+  earlyExitPenaltyCoins: 10,
   rankedPrizePool: STAKES_CONFIG.ranked.entryFee * STAKES_CONFIG.ranked.prizeMultiplier,
   // Strict 2x entry win payout, 0 coins on loss (zero consolation refund)
   quickCivilianWinReward: STAKES_CONFIG.classic.entryFee * 2,

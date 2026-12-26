@@ -6,7 +6,10 @@ import type { MicPermissionState } from '@/types';
  */
 export interface LiveKitTokenResponse {
   token: string;
+  url?: string;
   serverUrl: string;
+  roomName?: string;
+  identity?: string;
 }
 
 export interface LiveKitClientDriver {

@@ -305,6 +305,34 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
     );
   }
 
+  async deductEarlyExitPenalty(
+    roomId: string,
+    roundNumber: number,
+    penalty: number = ECONOMY_CONFIG.earlyExitPenaltyCoins,
+  ): Promise<EconomyResult> {
+    const idempotencyKey = `early_exit:${roomId}:r${roundNumber}`;
+    if (this.processedKeys.has(idempotencyKey)) {
+      return {
+        ok: false,
+        errorCode: 'DUPLICATE_REQUEST',
+        errorMessage: 'Exit penalty already applied for this round.',
+      };
+    }
+    const requested = Math.max(0, Math.floor(penalty));
+    const actualDeduction = Math.min(this.wallet.balance, requested);
+    if (actualDeduction === 0) {
+      this.processedKeys.add(idempotencyKey);
+      await this.persist().catch(() => undefined);
+      return { ok: true, data: this.cloneWallet() };
+    }
+    return this.recordTransaction(
+      idempotencyKey,
+      'early_exit_penalty',
+      -actualDeduction,
+      `Mid-game exit penalty (-${actualDeduction})`,
+    );
+  }
+
   async creditMatchReward(
     roundKey: string,
     amount: number,
