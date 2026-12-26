@@ -1,8 +1,16 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   HOME_MAIN_GAMES,
   SPY_QUEUE_OPTIONS,
   SPY_VARIANT_OPTIONS,
 } from '@/constants/gameHub';
+import { trickstersAudio } from '@/services/tricksters/trickstersAudio';
+import { triggerTrickstersHaptic } from '@/services/tricksters/trickstersHaptics';
+import {
+  lockTrickstersLandscape,
+  restorePortraitOrientation,
+} from '@/services/tricksters/trickstersOrientation';
 import {
   TRICKSTERS_CONSTANTS,
   TRICKSTERS_RULES_SLIDES,
@@ -322,5 +330,46 @@ describe('Tricksters Cafe Rules Engine (Up to Rules Slide 4 / 02:31)', () => {
 
     await container.tricksters!.leaveRoom(created.roomId, 'u1');
     expect(deletedPaths).toContain(`tricksters_rooms/${created.roomId}`);
+  });
+
+  it('ships valid RIFF/WAVE BGM and SFX files and safe orientation/audio/haptics controllers', async () => {
+    const audioDir = path.resolve(__dirname, '../../assets/audio');
+    const expectedFiles = [
+      'bgm_cafe.wav',
+      'sfx_deal.wav',
+      'sfx_flip.wav',
+      'sfx_play.wav',
+      'sfx_question.wav',
+      'sfx_wire_cut.wav',
+      'sfx_explosion.wav',
+      'sfx_timer.wav',
+      'sfx_button.wav',
+    ];
+    for (const file of expectedFiles) {
+      const full = path.join(audioDir, file);
+      expect(fs.existsSync(full)).toBe(true);
+      const buf = fs.readFileSync(full);
+      expect(buf.length).toBeGreaterThan(44);
+      expect(buf.subarray(0, 4).toString('ascii')).toBe('RIFF');
+      expect(buf.subarray(8, 12).toString('ascii')).toBe('WAVE');
+    }
+
+    await expect(trickstersAudio.init(50, 75)).resolves.toBeUndefined();
+    trickstersAudio.setMusicVolume(25);
+    trickstersAudio.setSfxVolume(0);
+    expect(() => trickstersAudio.playSfx('explosion')).not.toThrow();
+    trickstersAudio.dispose();
+
+    expect(() => triggerTrickstersHaptic('explosion', true)).not.toThrow();
+    expect(await lockTrickstersLandscape()).toBe(false);
+    expect(await restorePortraitOrientation()).toBe(false);
+
+    const appJson = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../../app.json'), 'utf8'),
+    ) as { expo: { orientation: string; plugins: unknown[] } };
+    expect(appJson.expo.orientation).toBe('portrait');
+    const pluginNames = appJson.expo.plugins.map((p) => (Array.isArray(p) ? p[0] : p));
+    expect(pluginNames).toContain('expo-audio');
+    expect(pluginNames).toContain('expo-screen-orientation');
   });
 });

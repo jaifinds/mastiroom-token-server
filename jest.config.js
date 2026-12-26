@@ -21,7 +21,7 @@ module.exports = {
   },
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
-    '\\.(jpg|jpeg|png|webp)$': '<rootDir>/src/__tests__/fileMock.ts',
+    '\\.(jpg|jpeg|png|webp|wav|mp3)$': '<rootDir>/src/__tests__/fileMock.ts',
   },
   clearMocks: true,
 };

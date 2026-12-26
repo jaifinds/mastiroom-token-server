@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Vibration } from 'react-native';
 import { TRICKSTERS_CONSTANTS, getTrickstersSfxCue } from '@/domain/trickstersCafe';
 import { DEFAULT_TRICKSTERS_PREFS } from '@/services/firebase/FirebaseTrickstersCafeService';
 import type { TrickstersCafeService } from '@/services/interfaces/TrickstersCafeService';
 import { services } from '@/services/ServiceContainer';
+import { trickstersAudio } from '@/services/tricksters/trickstersAudio';
+import { triggerTrickstersHaptic } from '@/services/tricksters/trickstersHaptics';
 import type { PlayerProfile } from '@/types';
 import type {
   TrickstersCard,
@@ -30,15 +31,29 @@ export function useTrickstersCafe(
   const [noStrangers, setNoStrangers] = useState(false);
   const [prefs, setPrefs] = useState<TrickstersPreferences>(DEFAULT_TRICKSTERS_PREFS);
   const [isBusy, setIsBusy] = useState(false);
+  const [questionBurstKey, setQuestionBurstKey] = useState(0);
   const [lastSfxLabel, setLastSfxLabel] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const unsubRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    void trickstersAudio.init(prefs.musicVolume, prefs.sfxVolume);
+    return () => {
+      trickstersAudio.dispose();
+    };
+    // Mount/unmount lifecycle only; slider changes call setMusicVolume/setSfxVolume directly
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     if (!svc) return;
     let active = true;
     void svc.loadPreferences().then((loaded) => {
-      if (active) setPrefs(loaded);
+      if (active) {
+        setPrefs(loaded);
+        trickstersAudio.setMusicVolume(loaded.musicVolume);
+        trickstersAudio.setSfxVolume(loaded.sfxVolume);
+      }
     });
     return () => {
       active = false;
@@ -87,6 +102,12 @@ export function useTrickstersCafe(
     (patch: Partial<TrickstersPreferences>) => {
       setPrefs((prev) => {
         const next = { ...prev, ...patch };
+        if (patch.musicVolume !== undefined) {
+          trickstersAudio.setMusicVolume(next.musicVolume);
+        }
+        if (patch.sfxVolume !== undefined) {
+          trickstersAudio.setSfxVolume(next.sfxVolume);
+        }
         if (svc) void svc.savePreferences(next);
         return next;
       });
@@ -197,7 +218,8 @@ export function useTrickstersCafe(
       const next = await svc.startRound(room.roomId, player.id);
       setRoom(next);
       await refreshHand(next.roomId);
-      if (prefs.vibrationEnabled) Vibration.vibrate(40);
+      trickstersAudio.playSfx('deal');
+      triggerTrickstersHaptic('card', prefs.vibrationEnabled);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to start table.');
     } finally {
@@ -223,8 +245,11 @@ export function useTrickstersCafe(
       setSelectedCardIds([]);
       await refreshHand(next.roomId);
       const cue = getTrickstersSfxCue('card_play', prefs.sfxVolume);
-      if (cue.shouldPlay) setLastSfxLabel('Card snap');
-      if (prefs.vibrationEnabled) Vibration.vibrate(30);
+      if (cue.shouldPlay) {
+        setLastSfxLabel('Card snap');
+        trickstersAudio.playSfx('play');
+      }
+      triggerTrickstersHaptic('card', prefs.vibrationEnabled);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not play cards.');
     } finally {
@@ -243,10 +268,12 @@ export function useTrickstersCafe(
         next.revealResult?.questionSucceeded ? 'reveal_bluff' : 'reveal_ok',
         prefs.sfxVolume,
       );
+      setQuestionBurstKey((k) => k + 1);
       if (cue.shouldPlay) {
         setLastSfxLabel(next.revealResult?.questionSucceeded ? 'Bluff caught!' : 'Cards matched!');
+        trickstersAudio.playSfx('question');
       }
-      if (prefs.vibrationEnabled) Vibration.vibrate([0, 45, 45, 45]);
+      triggerTrickstersHaptic('question', prefs.vibrationEnabled);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not challenge.');
     } finally {
@@ -280,10 +307,9 @@ export function useTrickstersCafe(
         const cue = getTrickstersSfxCue(exploded ? 'explosion' : 'safe_cut', prefs.sfxVolume);
         if (cue.shouldPlay) {
           setLastSfxLabel(exploded ? 'BOOM! Explosion' : 'Snip! Safe wire');
+          trickstersAudio.playSfx(exploded ? 'explosion' : 'wire_cut');
         }
-        if (prefs.vibrationEnabled) {
-          Vibration.vibrate(exploded ? [0, 140, 60, 160] : 50);
-        }
+        triggerTrickstersHaptic(exploded ? 'explosion' : 'safe_cut', prefs.vibrationEnabled);
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Could not cut fuse.');
       } finally {
@@ -367,6 +393,7 @@ export function useTrickstersCafe(
     cutFuseWire,
     dealNextRound,
     matchAgain,
+    questionBurstKey,
     lastSfxLabel,
     sendBulletComment,
   };
