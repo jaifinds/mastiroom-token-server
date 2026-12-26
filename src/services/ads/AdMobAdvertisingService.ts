@@ -28,6 +28,7 @@ export class AdMobAdvertisingService implements AdvertisingService {
     canRequestPersonalizedAds: false,
   };
   private isShowing = false;
+  private preloadInFlight: Promise<void> | null = null;
 
   constructor(
     driver: AdMobClientDriver | null,
@@ -61,27 +62,34 @@ export class AdMobAdvertisingService implements AdvertisingService {
     }
     try {
       this.consentState = await this.driver.requestUmpConsent();
-      void this.preloadRewardedAd();
-      return this.getConsentState();
     } catch {
       this.consentState = {
         status: 'declined',
         canRequestPersonalizedAds: false,
       };
-      return this.getConsentState();
+    } finally {
+      // Always preload rewarded ad after consent settles (non-personalized if consent declined/unavailable)
+      void this.preloadRewardedAd();
     }
+    return this.getConsentState();
   }
 
   async preloadRewardedAd(): Promise<void> {
     if (!this.driver?.preloadRewarded) return;
-    try {
-      await this.driver.preloadRewarded({
-        adUnitId: AD_UNITS.rewardedUnitId,
-        nonPersonalizedOnly: !this.consentState.canRequestPersonalizedAds,
-      });
-    } catch {
-      // Preload failure is surfaced cleanly when user taps Watch Ad
-    }
+    if (this.preloadInFlight) return this.preloadInFlight;
+    this.preloadInFlight = (async () => {
+      try {
+        await this.driver?.preloadRewarded?.({
+          adUnitId: AD_UNITS.rewardedUnitId,
+          nonPersonalizedOnly: !this.consentState.canRequestPersonalizedAds,
+        });
+      } catch {
+        // Preload failure is surfaced verbatim when user taps Watch Ad
+      } finally {
+        this.preloadInFlight = null;
+      }
+    })();
+    return this.preloadInFlight;
   }
 
   setSimulatedNextOutcome(outcome: RewardedAdOutcomeHint): void {

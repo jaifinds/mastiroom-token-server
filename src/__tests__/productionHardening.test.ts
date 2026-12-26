@@ -10,6 +10,16 @@ import { MockGameRoomService } from '@/services/mock';
 import { createServiceContainer } from '@/services/ServiceContainer';
 import { handleRequest } from '../../server/livekit-token';
 
+type HandlerFn = (
+  req: IncomingMessage & { body?: unknown },
+  res: ServerResponse,
+) => void | Promise<void>;
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const apiHealthHandler = require('../../api/health.js') as HandlerFn;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const apiTokenHandler = require('../../api/livekit-token.js') as HandlerFn;
+
 function createMemoryFirebase(): {
   bundle: FirebaseClientBundle;
   store: Map<string, Record<string, unknown>>;
@@ -170,6 +180,106 @@ describe('Vercel Token Server Routing & Health Checks', () => {
 
     const wrongMethod = await invokeHandler('PUT', '/api/livekit-token');
     expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.json.code).toBe('METHOD_NOT_ALLOWED');
+  });
+
+  it('self-contained CommonJS api/livekit-token.js and api/health.js enforce { error, code } for 503/400/405 and 200 JWT claims', async () => {
+    const callFn = (
+      fn: (
+        req: IncomingMessage & { body?: unknown },
+        res: ServerResponse,
+      ) => void | Promise<void>,
+      method: string,
+      url: string,
+      body?: unknown,
+    ): Promise<{ status: number; json: Record<string, unknown> }> =>
+      new Promise((resolve) => {
+        let status = 200;
+        const req = {
+          method,
+          url,
+          headers: {},
+          socket: { remoteAddress: '10.0.0.1' },
+          body,
+          on: () => req,
+        } as unknown as IncomingMessage & { body?: unknown };
+        const res = {
+          headersSent: false,
+          setHeader: () => undefined,
+          writeHead: (code: number) => {
+            status = code;
+          },
+          end: (chunk?: string) => {
+            resolve({ status, json: chunk ? (JSON.parse(chunk) as Record<string, unknown>) : {} });
+          },
+        } as unknown as ServerResponse;
+        fn(req, res);
+      });
+
+    // Valid token response & claims
+    const ok = await callFn(apiTokenHandler, 'POST', '/api/livekit-token', {
+      roomName: 'MROOM9',
+      participantIdentity: 'u-real-9',
+      participantName: 'Kabir',
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.json.url).toBe('wss://spyvoice-fstrv9j1.livekit.cloud');
+    expect(ok.json.serverUrl).toBe('wss://spyvoice-fstrv9j1.livekit.cloud');
+    expect(ok.json.roomName).toBe('MROOM9');
+    expect(ok.json.identity).toBe('u-real-9');
+    const payload = JSON.parse(
+      Buffer.from(String(ok.json.token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'),
+    ) as {
+      iss: string;
+      sub: string;
+      nbf: number;
+      iat: number;
+      exp: number;
+      video: { roomJoin: boolean; room: string; canPublishSources: string[] };
+    };
+    expect(payload.iss).toBe('unit_test_key');
+    expect(payload.sub).toBe('u-real-9');
+    expect(payload.exp).toBeGreaterThan(payload.iat);
+    expect(payload.nbf).toBeLessThanOrEqual(payload.iat);
+    expect(payload.video.roomJoin).toBe(true);
+    expect(payload.video.room).toBe('MROOM9');
+    expect(payload.video.canPublishSources).toEqual(['microphone']);
+
+    // Health endpoint
+    const health = await callFn(apiHealthHandler, 'GET', '/api/health');
+    expect(health.status).toBe(200);
+    expect(health.json.ok).toBe(true);
+    expect(health.json.envConfigured).toBe(true);
+
+    // 400 INVALID_INPUT
+    const badRoom = await callFn(apiTokenHandler, 'POST', '/api/livekit-token', {
+      roomName: 'AB',
+      participantIdentity: 'u-1',
+    });
+    expect(badRoom.status).toBe(400);
+    expect(badRoom.json.code).toBe('INVALID_INPUT');
+
+    // 400 INVALID_JSON
+    const badJson = await callFn(apiTokenHandler, 'POST', '/api/livekit-token', '{bad-json');
+    expect(badJson.status).toBe(400);
+    expect(badJson.json.code).toBe('INVALID_JSON');
+
+    // 405 METHOD_NOT_ALLOWED
+    const badMethod = await callFn(apiTokenHandler, 'DELETE', '/api/livekit-token');
+    expect(badMethod.status).toBe(405);
+    expect(badMethod.json.code).toBe('METHOD_NOT_ALLOWED');
+
+    // 503 MISSING_ENV (never leaks secret)
+    const savedSecret = process.env.LIVEKIT_API_SECRET;
+    delete process.env.LIVEKIT_API_SECRET;
+    const missing = await callFn(apiTokenHandler, 'POST', '/api/livekit-token', {
+      roomName: 'MROOM9',
+      participantIdentity: 'u-real-9',
+    });
+    expect(missing.status).toBe(503);
+    expect(missing.json.code).toBe('MISSING_ENV');
+    expect(String(missing.json.error)).toContain('LIVEKIT_API_SECRET');
+    process.env.LIVEKIT_API_SECRET = savedSecret;
   });
 });
 
@@ -268,6 +378,50 @@ describe('Zero Mock / Zero Bot Production Service Container', () => {
     expect(res.status).toBe('no_ad');
     expect(res.rewardCoins).toBe(0);
     expect(res.errorMessage).toContain('No fill');
+  });
+
+  it('deduplicates concurrent preloads and still preloads non-personalized ads if UMP consent throws', async () => {
+    let preloadCalls = 0;
+    let lastNonPersonalized: boolean | null = null;
+    const deferred: { resolve?: (v: boolean) => void } = {};
+
+    const svc = new AdMobAdvertisingService(
+      {
+        requestUmpConsent: async () => {
+          throw new Error('Publisher misconfiguration');
+        },
+        preloadRewarded: async ({ nonPersonalizedOnly }) => {
+          preloadCalls += 1;
+          lastNonPersonalized = nonPersonalizedOnly;
+          return new Promise<boolean>((resolve) => {
+            deferred.resolve = resolve;
+          });
+        },
+        showRewarded: async () => ({
+          status: 'no_ad',
+          errorMessage: 'No ad fill from AdMob right now (googleMobileAds/error-code-no-fill).',
+        }),
+        showInterstitial: async () => 'shown',
+      },
+      null,
+      true,
+    );
+
+    const consent = await svc.requestConsentIfRequired();
+    expect(consent.status).toBe('declined');
+    expect(consent.canRequestPersonalizedAds).toBe(false);
+
+    // Calling preload again while in-flight must reuse the single promise (no duplicate SDK load)
+    const p2 = svc.preloadRewardedAd();
+    expect(preloadCalls).toBe(1);
+    expect(lastNonPersonalized).toBe(true);
+    deferred.resolve?.(true);
+    await p2;
+
+    const res = await svc.showRewardedAd(15);
+    expect(res.status).toBe('no_ad');
+    expect(res.rewardCoins).toBe(0);
+    expect(res.errorMessage).toContain('error-code-no-fill');
   });
 
   it('FirebaseGameRoomService.refreshActiveRooms returns real public LOBBY rooms only (zero fake rooms) and joins remote room state', async () => {

@@ -92,14 +92,23 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
     if (!res.ok) {
       let detail = '';
       try {
-        const errPayload = (await res.json()) as { error?: unknown };
-        if (typeof errPayload?.error === 'string' && errPayload.error.trim()) {
-          detail = ` (${errPayload.error.trim()})`;
+        const errPayload = (await res.json()) as { error?: unknown; code?: unknown };
+        const errMsg = typeof errPayload?.error === 'string' ? errPayload.error.trim() : '';
+        const errCode = typeof errPayload?.code === 'string' ? errPayload.code.trim() : '';
+        if (errMsg && errCode) {
+          detail = ` [${errCode}]: ${errMsg}`;
+        } else if (errMsg) {
+          detail = `: ${errMsg}`;
+        } else if (errCode) {
+          detail = ` [${errCode}]`;
         }
       } catch {
-        // Ignore non-JSON error body
+        // Empty or non-JSON error body (e.g., Vercel FUNCTION_INVOCATION_FAILED)
+        if (res.status >= 500) {
+          detail = ': Token server crashed before returning JSON. Check Vercel deployment logs.';
+        }
       }
-      throw new Error(`Token server responded with HTTP ${res.status}${detail}.`);
+      throw new Error(`Voice token error (HTTP ${res.status})${detail}`);
     }
 
     const payload = (await res.json()) as Partial<LiveKitTokenResponse>;

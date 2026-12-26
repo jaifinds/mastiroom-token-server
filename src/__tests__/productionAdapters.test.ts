@@ -178,6 +178,45 @@ describe('LiveKit Audio-Only Voice Adapter & Token Fallback', () => {
     expect(fbState.connectionState).toBe('connected');
     await fallbackSvc.disconnect();
 
+    // Strict production mode surfaces exact server JSON error + code (never generic failure)
+    const strictJsonErrSvc = new LiveKitVoiceRoomService({
+      driver,
+      fallback: new MockVoiceRoomService(),
+      tokenEndpoint: 'https://token.example.com/api/livekit-token',
+      strictProduction: true,
+      fetchFn: async () => ({
+        ok: false,
+        status: 503,
+        json: async () => ({
+          error: 'Token server is missing environment variable(s): LIVEKIT_API_SECRET',
+          code: 'MISSING_ENV',
+        }),
+      }),
+    });
+    const jsonErrState = await strictJsonErrSvc.connect('CHAI24', 'player-1', ['player-1']);
+    expect(jsonErrState.connectionState).toBe('error');
+    expect(jsonErrState.errorMessage).toContain('MISSING_ENV');
+    expect(jsonErrState.errorMessage).toContain('LIVEKIT_API_SECRET');
+
+    // Empty/non-JSON HTTP 500 body (e.g. Vercel FUNCTION_INVOCATION_FAILED) surfaces clearly
+    const strictEmpty500Svc = new LiveKitVoiceRoomService({
+      driver,
+      fallback: new MockVoiceRoomService(),
+      tokenEndpoint: 'https://token.example.com/api/livekit-token',
+      strictProduction: true,
+      fetchFn: async () => ({
+        ok: false,
+        status: 500,
+        json: async () => {
+          throw new Error('Unexpected end of JSON input');
+        },
+      }),
+    });
+    const empty500State = await strictEmpty500Svc.connect('CHAI24', 'player-1', ['player-1']);
+    expect(empty500State.connectionState).toBe('error');
+    expect(empty500State.errorMessage).toContain('HTTP 500');
+    expect(empty500State.errorMessage).toContain('Vercel');
+
     // Strict production mode surfaces error instead of silently falling back to mock voice
     const strictSvc = new LiveKitVoiceRoomService({
       driver,

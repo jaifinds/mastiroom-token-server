@@ -8,7 +8,7 @@
  *
  * Project: MastiRoom / SpyVoice (p_67rps8dczbw) | Region: EU Frankfurt | Codec: Opus + Audio RED
  */
-import crypto from 'crypto';
+import { createHmac } from 'crypto';
 import type { IncomingMessage, ServerResponse } from 'http';
 
 const REQUIRED_ENV = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'] as const;
@@ -159,7 +159,7 @@ export function mintLiveKitAudioToken(req: LiveKitTokenRequest): string {
   };
 
   const signingInput = `${base64Url(JSON.stringify(header))}.${base64Url(JSON.stringify(payload))}`;
-  const signature = crypto.createHmac('sha256', apiSecret).update(signingInput).digest();
+  const signature = createHmac('sha256', apiSecret).update(signingInput).digest();
   return `${signingInput}.${base64Url(signature)}`;
 }
 
@@ -254,10 +254,10 @@ function normalizePathname(rawUrl: string | undefined): string {
  * - GET / | /health | /api/health | /api/livekit-token -> 200 health JSON
  * - POST /api/livekit-token | / -> 200 { token, url, serverUrl, roomName, identity }
  */
-export function handleRequest(
+export async function handleRequest(
   req: IncomingMessage & { body?: unknown },
   res: ServerResponse,
-): void {
+): Promise<void> {
   try {
     if (!res.headersSent) {
       res.setHeader('Content-Type', 'application/json');
@@ -287,7 +287,7 @@ export function handleRequest(
       const urlValid = rawUrl.length === 0 || /^wss?:\/\/.+/i.test(rawUrl);
       sendJson(res, 200, {
         ok: true,
-        service: 'mastiroom-livekit-token',
+        service: 'mastiroom-token-server',
         endpoint: '/api/livekit-token',
         envConfigured: missingEnv.length === 0 && urlValid,
         missingEnv,
@@ -298,12 +298,15 @@ export function handleRequest(
 
     const isTokenRoute = pathname === '/api/livekit-token' || pathname === '/';
     if (!isTokenRoute) {
-      sendJson(res, 404, { error: `Route not found: ${pathname}` });
+      sendJson(res, 404, { error: `Route not found: ${pathname}`, code: 'NOT_FOUND' });
       return;
     }
 
     if (req.method !== 'POST') {
-      sendJson(res, 405, { error: `Method ${req.method ?? 'UNKNOWN'} not allowed. Use POST.` });
+      sendJson(res, 405, {
+        error: `Method ${req.method ?? 'UNKNOWN'} not allowed. Use POST.`,
+        code: 'METHOD_NOT_ALLOWED',
+      });
       return;
     }
 
@@ -311,6 +314,7 @@ export function handleRequest(
     if (missingEnv.length > 0) {
       sendJson(res, 503, {
         error: `Token server is missing environment variable(s): ${missingEnv.join(', ')}`,
+        code: 'MISSING_ENV',
       });
       return;
     }
@@ -321,6 +325,7 @@ export function handleRequest(
     } catch (err) {
       sendJson(res, 503, {
         error: err instanceof Error ? err.message : 'LiveKit server configuration is invalid.',
+        code: 'INVALID_ENV',
       });
       return;
     }
@@ -331,42 +336,55 @@ export function handleRequest(
       : (forwarded?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown');
 
     if (!checkTokenRateLimit(`ip:${clientIp}`)) {
-      sendJson(res, 429, { error: 'Too many token requests. Try again shortly.' });
+      sendJson(res, 429, {
+        error: 'Too many token requests. Try again shortly.',
+        code: 'RATE_LIMITED',
+      });
       return;
     }
 
-    void readJsonBody(req)
-      .then((parsed) => {
-        const rawRoom = String(parsed.roomName ?? '');
-        const rawIdentity = String(parsed.participantIdentity ?? parsed.identity ?? '');
-        const rawName = String(parsed.participantName ?? parsed.name ?? rawIdentity);
-        const { room, identity, name } = sanitizeTokenInput({
-          roomName: rawRoom,
-          participantIdentity: rawIdentity,
-          participantName: rawName,
-        });
-        const token = mintLiveKitAudioToken({
-          roomName: room,
-          participantIdentity: identity,
-          participantName: name,
-          canPublish: parsed.canPublish !== false,
-        });
-        sendJson(res, 200, {
-          token,
-          url: env.url,
-          serverUrl: env.url,
-          roomName: room,
-          identity,
-        });
-      })
-      .catch((err) => {
-        sendJson(res, 400, {
-          error: err instanceof Error ? err.message : 'Unable to mint LiveKit token.',
-        });
+    let parsed: Partial<LiveKitTokenRequest>;
+    try {
+      parsed = await readJsonBody(req);
+    } catch (err) {
+      sendJson(res, 400, {
+        error: err instanceof Error ? err.message : 'Unable to parse JSON request body.',
+        code: 'INVALID_JSON',
       });
+      return;
+    }
+
+    try {
+      const rawRoom = String(parsed.roomName ?? '');
+      const rawIdentity = String(parsed.participantIdentity ?? parsed.identity ?? '');
+      const rawName = String(parsed.participantName ?? parsed.name ?? rawIdentity);
+      const { room, identity, name } = sanitizeTokenInput({
+        roomName: rawRoom,
+        participantIdentity: rawIdentity,
+        participantName: rawName,
+      });
+      const token = mintLiveKitAudioToken({
+        roomName: room,
+        participantIdentity: identity,
+        participantName: name,
+        canPublish: parsed.canPublish !== false,
+      });
+      sendJson(res, 200, {
+        token,
+        url: env.url,
+        serverUrl: env.url,
+        roomName: room,
+        identity,
+      });
+    } catch (err) {
+      sendJson(res, 400, {
+        error: err instanceof Error ? err.message : 'Unable to mint LiveKit token.',
+        code: 'INVALID_INPUT',
+      });
+    }
   } catch {
     // Final safety barrier: never crash unhandled or leak secrets/stack traces
-    sendJson(res, 500, { error: 'Internal token server error.' });
+    sendJson(res, 500, { error: 'Internal token server error.', code: 'INTERNAL_ERROR' });
   }
 }
 

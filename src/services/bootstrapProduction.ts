@@ -275,17 +275,43 @@ function buildLiveKitDriver(): LiveKitClientDriver {
 
 function formatAdSdkError(err: unknown): string {
   if (err && typeof err === 'object') {
-    const rec = err as { code?: unknown; message?: unknown };
-    const code = typeof rec.code === 'string' ? rec.code.toLowerCase() : '';
-    const msg = typeof rec.message === 'string' ? rec.message : '';
-    if (code.includes('network') || msg.toLowerCase().includes('network')) {
-      return 'Network error loading ad — check your internet connection and tap Retry.';
+    const rec = err as { code?: unknown; message?: unknown; userInfo?: { code?: unknown; message?: unknown } };
+    const rawCode =
+      typeof rec.code === 'string'
+        ? rec.code
+        : typeof rec.userInfo?.code === 'string'
+          ? rec.userInfo.code
+          : '';
+    const rawMsg =
+      typeof rec.message === 'string'
+        ? rec.message
+        : typeof rec.userInfo?.message === 'string'
+          ? rec.userInfo.message
+          : '';
+    const code = rawCode.toLowerCase();
+    const msgLower = rawMsg.toLowerCase();
+
+    if (code.includes('network') || msgLower.includes('network')) {
+      return `Network error loading ad (${rawCode || 'network'}). Check internet and tap Retry.`;
     }
-    if (code.includes('no-fill') || msg.toLowerCase().includes('no fill') || msg.toLowerCase().includes('no ad')) {
-      return 'No ad available from AdMob right now (no-fill). Tap Retry in a few seconds.';
+    if (
+      code.includes('no-fill') ||
+      msgLower.includes('no fill') ||
+      msgLower.includes('no ad')
+    ) {
+      return `No ad fill from AdMob right now (${rawCode || 'no-fill'}). Tap Retry shortly.`;
     }
-    if (msg) {
-      return `Ad unavailable (${msg}). Tap Retry in a few seconds.`;
+    if (code.includes('invalid-request') || code.includes('app-id')) {
+      return `Ad unit/App ID configuration error (${rawCode}). Check AdMob settings.`;
+    }
+    if (code.includes('internal-error')) {
+      return `AdMob internal error (${rawCode}). Tap Retry in a few seconds.`;
+    }
+    if (rawMsg) {
+      return `Ad unavailable: ${rawMsg}`;
+    }
+    if (rawCode) {
+      return `Ad unavailable (${rawCode}). Tap Retry in a few seconds.`;
     }
   }
   return 'No ads available right now. Tap Retry in a few seconds.';
@@ -294,24 +320,39 @@ function formatAdSdkError(err: unknown): string {
 function buildAdMobDriver(): AdMobClientDriver {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const admob = require('react-native-google-mobile-ads') as typeof AdMobMod;
-  let initialized = false;
+  const mobileAdsFactory = admob.MobileAds ?? admob.default;
+
+  let initPromise: Promise<void> | null = null;
   let preloadedRewarded: AdMobMod.RewardedAd | null = null;
-  let preloadedUnitId: string | null = null;
+  let preloadedCacheKey: string | null = null;
   let preloadPromise: Promise<boolean> | null = null;
-  let preloadUnsubs: Array<() => void> = [];
+  let preloadPromiseKey: string | null = null;
   let lastLoadError = '';
 
-  const cleanupPreloadListeners = () => {
-    for (const unsub of preloadUnsubs) {
-      unsub();
+  const cacheKeyFor = (options: { adUnitId: string; nonPersonalizedOnly: boolean }) =>
+    `${options.adUnitId}:${options.nonPersonalizedOnly ? 'npa' : 'pa'}`;
+
+  // Deduplicated single-flight MobileAds().initialize() (resets only on failure so retries work)
+  const ensureInitialized = async (): Promise<void> => {
+    if (!initPromise) {
+      initPromise = mobileAdsFactory()
+        .initialize()
+        .then(() => undefined)
+        .catch((err) => {
+          initPromise = null;
+          throw err;
+        });
     }
-    preloadUnsubs = [];
+    return initPromise;
   };
 
-  const ensureInitialized = async () => {
-    if (initialized) return;
-    await admob.default().initialize();
-    initialized = true;
+  const disposeAd = (ad: AdMobMod.RewardedAd | null) => {
+    if (!ad) return;
+    try {
+      ad.removeAllListeners?.();
+    } catch {
+      // Ignore cleanup errors
+    }
   };
 
   const attemptSinglePreload = (options: {
@@ -319,65 +360,105 @@ function buildAdMobDriver(): AdMobClientDriver {
     nonPersonalizedOnly: boolean;
   }): Promise<boolean> =>
     new Promise<boolean>((resolve) => {
-      cleanupPreloadListeners();
-      const candidate = admob.RewardedAd.createForAdRequest(options.adUnitId, {
-        requestNonPersonalizedAdsOnly: options.nonPersonalizedOnly,
-      });
+      const targetKey = cacheKeyFor(options);
+      const localUnsubs: Array<() => void> = [];
+      let candidate: AdMobMod.RewardedAd;
+
+      try {
+        candidate = admob.RewardedAd.createForAdRequest(options.adUnitId, {
+          requestNonPersonalizedAdsOnly: options.nonPersonalizedOnly,
+        });
+      } catch (err) {
+        lastLoadError = formatAdSdkError(err);
+        resolve(false);
+        return;
+      }
+
       let settled = false;
       const done = (ok: boolean) => {
         if (settled) return;
         settled = true;
         clearTimeout(tid);
-        cleanupPreloadListeners();
+        for (const unsub of localUnsubs) {
+          unsub();
+        }
         if (ok) {
+          disposeAd(preloadedRewarded);
           preloadedRewarded = candidate;
-          preloadedUnitId = options.adUnitId;
+          preloadedCacheKey = targetKey;
           lastLoadError = '';
+        } else {
+          disposeAd(candidate);
         }
         resolve(ok);
       };
 
       const tid = setTimeout(() => {
-        lastLoadError = 'Ad request timed out. Tap Retry.';
+        lastLoadError = 'Rewarded ad load timed out (15s). Tap Retry.';
         done(false);
       }, 15_000);
 
-      preloadUnsubs.push(
+      // IMPORTANT: react-native-google-mobile-ads v15 REQUIRES RewardedAdEventType.LOADED
+      // (passing AdEventType.LOADED throws synchronously in RewardedAd.addAdEventListener).
+      localUnsubs.push(
         candidate.addAdEventListener(admob.RewardedAdEventType.LOADED, () => done(true)),
       );
-      preloadUnsubs.push(
+      localUnsubs.push(
         candidate.addAdEventListener(admob.AdEventType.ERROR, (err) => {
           lastLoadError = formatAdSdkError(err);
           done(false);
         }),
       );
-      candidate.load();
+
+      try {
+        candidate.load();
+      } catch (err) {
+        lastLoadError = formatAdSdkError(err);
+        done(false);
+      }
     });
 
   const preloadRewarded = async (options: {
     adUnitId: string;
     nonPersonalizedOnly: boolean;
   }): Promise<boolean> => {
-    await ensureInitialized();
-    if (preloadedRewarded && preloadedUnitId === options.adUnitId) {
+    try {
+      await ensureInitialized();
+    } catch (err) {
+      lastLoadError = formatAdSdkError(err);
+      return false;
+    }
+
+    const targetKey = cacheKeyFor(options);
+    if (preloadedRewarded && preloadedCacheKey === targetKey && preloadedRewarded.loaded) {
       return true;
     }
+    if (preloadedRewarded && (preloadedCacheKey !== targetKey || !preloadedRewarded.loaded)) {
+      disposeAd(preloadedRewarded);
+      preloadedRewarded = null;
+      preloadedCacheKey = null;
+    }
     if (preloadPromise) {
-      return preloadPromise;
+      const prevOk = await preloadPromise;
+      if (preloadPromiseKey === targetKey) {
+        return prevOk && Boolean(preloadedRewarded?.loaded);
+      }
+      if (preloadedRewarded && preloadedCacheKey === targetKey && preloadedRewarded.loaded) {
+        return true;
+      }
     }
 
-    preloadedRewarded = null;
-    preloadedUnitId = null;
-
+    preloadPromiseKey = targetKey;
     preloadPromise = (async () => {
       try {
         const firstOk = await attemptSinglePreload(options);
         if (firstOk) return true;
-        // One automatic short-backoff retry handles cold-start / transient network flakes
+        // One short-backoff retry handles cold-start / transient network flakes
         await new Promise((r) => setTimeout(r, 1200));
         return await attemptSinglePreload(options);
       } finally {
         preloadPromise = null;
+        preloadPromiseKey = null;
       }
     })();
 
@@ -387,7 +468,7 @@ function buildAdMobDriver(): AdMobClientDriver {
   return {
     requestUmpConsent: async (): Promise<AdConsentState> => {
       await ensureInitialized();
-      const info = await admob.AdsConsent.gatherConsent();
+      const info = await admob.AdsConsent.gatherConsent({ tagForUnderAgeOfConsent: false });
       const choices = await admob.AdsConsent.getUserChoices().catch(() => null);
       const obtained =
         info.status === admob.AdsConsentStatus.OBTAINED ||
@@ -407,12 +488,19 @@ function buildAdMobDriver(): AdMobClientDriver {
     },
     preloadRewarded,
     showRewarded: async ({ adUnitId, nonPersonalizedOnly }) => {
-      await ensureInitialized();
+      try {
+        await ensureInitialized();
+      } catch (err) {
+        return {
+          status: 'error',
+          errorMessage: formatAdSdkError(err),
+        };
+      }
 
-      // Always await any in-flight preload instead of issuing a competing duplicate load!
-      if (!preloadedRewarded || preloadedUnitId !== adUnitId) {
+      const targetKey = cacheKeyFor({ adUnitId, nonPersonalizedOnly });
+      if (!preloadedRewarded || preloadedCacheKey !== targetKey || !preloadedRewarded.loaded) {
         const ok = await preloadRewarded({ adUnitId, nonPersonalizedOnly });
-        if (!ok || !preloadedRewarded) {
+        if (!ok || !preloadedRewarded || !preloadedRewarded.loaded) {
           return {
             status: 'no_ad',
             errorMessage: lastLoadError || 'No ads available right now. Tap Retry shortly.',
@@ -422,7 +510,7 @@ function buildAdMobDriver(): AdMobClientDriver {
 
       const readyAd = preloadedRewarded;
       preloadedRewarded = null;
-      preloadedUnitId = null;
+      preloadedCacheKey = null;
 
       return new Promise((resolve) => {
         let settled = false;
@@ -441,16 +529,31 @@ function buildAdMobDriver(): AdMobClientDriver {
           for (const unsub of unsubs) {
             unsub();
           }
+          disposeAd(readyAd);
           resolve(result);
         };
 
-        const timeoutId = setTimeout(() => {
+        // Stage 1: 10s timeout waiting for the ad Activity to open
+        let timeoutId = setTimeout(() => {
           finish({
             status: 'error',
-            errorMessage: 'Ad display timed out. Please tap Retry.',
+            errorMessage: 'Ad took too long to open. Please tap Retry.',
           });
-        }, 60_000);
+        }, 10_000);
 
+        unsubs.push(
+          readyAd.addAdEventListener(admob.AdEventType.OPENED, () => {
+            // Stage 2: Once open, allow up to 90s for full video + end card
+            clearTimeout(timeoutId);
+            timeoutId = setTimeout(() => {
+              finish(
+                earnedReward
+                  ? { status: 'rewarded', rewardId }
+                  : { status: 'error', errorMessage: 'Ad display timed out. Please tap Retry.' },
+              );
+            }, 90_000);
+          }),
+        );
         unsubs.push(
           readyAd.addAdEventListener(admob.RewardedAdEventType.EARNED_REWARD, () => {
             earnedReward = true;
@@ -470,12 +573,19 @@ function buildAdMobDriver(): AdMobClientDriver {
           }),
         );
 
-        readyAd.show().catch((err) => {
+        try {
+          readyAd.show().catch((err) => {
+            finish({
+              status: 'error',
+              errorMessage: formatAdSdkError(err),
+            });
+          });
+        } catch (err) {
           finish({
             status: 'error',
             errorMessage: formatAdSdkError(err),
           });
-        });
+        }
       });
     },
     showInterstitial: async ({ adUnitId, nonPersonalizedOnly }) => {
