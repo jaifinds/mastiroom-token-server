@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const appJson = require('./app.json');
 
 const DEFAULT_ADMOB_ANDROID_APP_ID = 'ca-app-pub-3756046847365600~3822282086';
@@ -6,6 +8,10 @@ module.exports = ({ config }) => {
   const baseExpo = appJson.expo ?? config ?? {};
   const androidAppId =
     (process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID || '').trim() || DEFAULT_ADMOB_ANDROID_APP_ID;
+  const localGoogleServices = path.join(__dirname, 'google-services.json');
+  const googleServicesFile =
+    (process.env.GOOGLE_SERVICES_JSON || '').trim() ||
+    (fs.existsSync(localGoogleServices) ? './google-services.json' : undefined);
 
   // Ensure the react-native-google-mobile-ads plugin always receives the exact Android App ID
   // so AndroidManifest.xml com.google.android.gms.ads.APPLICATION_ID is never missing or stale.
@@ -40,7 +46,7 @@ module.exports = ({ config }) => {
     plugins,
     android: {
       ...baseExpo.android,
-      googleServicesFile: process.env.GOOGLE_SERVICES_JSON || './google-services.json',
+      ...(googleServicesFile ? { googleServicesFile } : {}),
     },
     extra: {
       ...(baseExpo.extra || {}),
