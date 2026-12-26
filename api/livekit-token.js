@@ -197,6 +197,34 @@ function mintToken(params) {
   return `${signingInput}.${base64Url(signature)}`;
 }
 
+function verifyFirebaseIdTokenIfEnabled(req) {
+  const enforce = cleanEnvValue(process.env.VERIFY_FIREBASE_AUTH).toLowerCase() === 'true';
+  const webApiKey = cleanEnvValue(process.env.FIREBASE_WEB_API_KEY);
+  if (!enforce || !webApiKey) {
+    return Promise.resolve({ ok: true });
+  }
+  const authHeader = (req.headers && (req.headers.authorization || req.headers.Authorization)) || '';
+  const match = /^Bearer\s+(.+)$/i.exec(String(authHeader).trim());
+  if (!match || !match[1]) {
+    return Promise.resolve({ ok: false, error: 'Missing Authorization Bearer Firebase ID token.' });
+  }
+  return fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(webApiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: match[1].trim() }),
+    },
+  )
+    .then(async (r) => {
+      if (!r.ok) return { ok: false, error: 'Invalid or expired Firebase ID token.' };
+      const data = await r.json();
+      const uid = data && Array.isArray(data.users) && data.users[0] ? data.users[0].localId : null;
+      return uid ? { ok: true, uid } : { ok: false, error: 'Firebase user not found.' };
+    })
+    .catch(() => ({ ok: false, error: 'Unable to verify Firebase authentication.' }));
+}
+
 /**
  * Self-contained CommonJS Vercel Serverless handler for `/api/livekit-token`.
  * Zero ESM syntax, zero external dependencies.
@@ -263,6 +291,15 @@ module.exports = async function handler(req, res) {
       sendJson(res, 429, {
         error: 'Too many token requests. Try again shortly.',
         code: 'RATE_LIMITED',
+      });
+      return;
+    }
+
+    const authCheck = await verifyFirebaseIdTokenIfEnabled(req);
+    if (!authCheck.ok) {
+      sendJson(res, 401, {
+        error: authCheck.error || 'Unauthorized request.',
+        code: 'UNAUTHORIZED',
       });
       return;
     }

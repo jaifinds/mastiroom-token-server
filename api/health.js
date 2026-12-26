@@ -51,7 +51,9 @@ module.exports = function handler(req, res) {
 
     const missingEnv = REQUIRED_ENV.filter((k) => cleanEnvValue(process.env[k]).length === 0);
     const rawUrl = cleanEnvValue(process.env.LIVEKIT_URL);
+    const rawKey = cleanEnvValue(process.env.LIVEKIT_API_KEY);
     const urlValid = rawUrl.length === 0 || /^wss?:\/\/.+/i.test(rawUrl);
+    const keyFormatValid = rawKey.length === 0 || /^API[a-zA-Z0-9]{8,}$/.test(rawKey);
 
     if (!res.headersSent) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -61,9 +63,10 @@ module.exports = function handler(req, res) {
         ok: true,
         service: 'mastiroom-token-server',
         endpoint: '/api/livekit-token',
-        envConfigured: missingEnv.length === 0 && urlValid,
+        envConfigured: missingEnv.length === 0 && urlValid && keyFormatValid,
         missingEnv,
         urlValid,
+        keyFormatValid,
       }),
     );
   } catch {
