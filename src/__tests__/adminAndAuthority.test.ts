@@ -124,21 +124,14 @@ describe('Server-Authoritative Match Authority Endpoint (api/match-authority.js)
     expect(lowEntry.status).toBe(400);
     expect(lowEntry.json.code).toBe('INSUFFICIENT_FUNDS');
 
-    // Admin ping strictly enforces ajjubhaifree4@gmail.com / ADMIN_UID
-    const deniedAdmin = await invokeMatchApi('POST', {
+    // Admin ping must NEVER trust unverified client-supplied body.email / body.uid
+    const spoofedAdmin = await invokeMatchApi('POST', {
       action: 'admin_ping',
-      uid: 'u-normal',
-      email: 'regular@gmail.com',
-    });
-    expect(deniedAdmin.status).toBe(403);
-
-    const okAdmin = await invokeMatchApi('POST', {
-      action: 'admin_ping',
-      uid: 'any-uid',
+      uid: '8pgbu7dmhJcAZV8EIskTK9Sgvin2',
       email: 'ajjubhaifree4@gmail.com',
     });
-    expect(okAdmin.status).toBe(200);
-    expect(okAdmin.json.admin).toBe(true);
+    expect(spoofedAdmin.status).toBe(401);
+    expect(spoofedAdmin.json.code).toBe('AUTH_REQUIRED');
   });
 });
 

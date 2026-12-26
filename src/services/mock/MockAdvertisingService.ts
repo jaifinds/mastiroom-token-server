@@ -1,5 +1,7 @@
-import { AD_UNITS } from '@/constants';
+import { AD_MESSAGES, AD_UNITS } from '@/constants';
 import type { AdvertisingService, RewardedAdOutcomeHint } from '@/services/interfaces';
+
+export { AD_MESSAGES };
 import type {
   AdConsentState,
   AdUnitConfig,
@@ -10,11 +12,6 @@ import type {
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
-
-export const AD_MESSAGES = {
-  earlyDismiss: 'Ad not completed — watch the full ad to earn coins',
-  noAdFound: 'No ad available right now. Please try again in a moment.',
-} as const;
 
 /**
  * Mock AdvertisingService enforcing:

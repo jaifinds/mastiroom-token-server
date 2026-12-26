@@ -1,5 +1,6 @@
 import { stripDangerousKeys } from '@/security';
 import type { FriendsService } from '@/services/interfaces';
+import { reportAppError } from '@/services/telemetry/errorReporter';
 import type { FriendActionResult, FriendEntry, RankTier } from '@/types';
 import type { FirestoreDriver } from './firebaseTypes';
 
@@ -65,7 +66,8 @@ export class FirebaseFriendsService implements FriendsService {
           isFriend: false,
           invitedRoomCode: null,
         }));
-    } catch {
+    } catch (err) {
+      reportAppError('friends.hydrateForUser', err);
       this.friends = [];
       this.suggested = [];
     }
@@ -184,19 +186,27 @@ export class FirebaseFriendsService implements FriendsService {
     const updated: FriendEntry = { ...target, invitedRoomCode: roomCode };
     if (this.uid) {
       const inviteId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      await Promise.allSettled([
-        this.firestore.setDoc(
-          `users_private/${this.uid}/friends/${friendId}`,
-          { invitedRoomCode: roomCode },
-          true,
-        ),
-        // Deliver real invite into recipient's inbox subcollection (matches firestore.rules)
-        this.firestore.setDoc(`users_private/${friendId}/invites/${inviteId}`, {
-          fromUid: this.uid,
-          roomCode,
-          createdAt: Date.now(),
-        }),
-      ]);
+      try {
+        await Promise.all([
+          this.firestore.setDoc(
+            `users_private/${this.uid}/friends/${friendId}`,
+            { invitedRoomCode: roomCode },
+            true,
+          ),
+          // Deliver real invite into recipient's inbox subcollection (matches firestore.rules)
+          this.firestore.setDoc(`users_private/${friendId}/invites/${inviteId}`, {
+            fromUid: this.uid,
+            roomCode,
+            createdAt: Date.now(),
+          }),
+        ]);
+      } catch (err) {
+        reportAppError('friends.inviteFriendToRoom', err);
+        return {
+          ok: false,
+          errorMessage: 'Could not deliver room invite. Please check your connection and try again.',
+        };
+      }
     }
     this.friends = this.friends.map((f) => (f.id === friendId ? updated : f));
     this.emit();

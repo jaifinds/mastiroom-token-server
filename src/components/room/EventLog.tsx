@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { isUserBlocked } from '@/services/firebase';
 import { Radii, Spacing } from '@/theme';
 import type { EventLogEntry } from '@/types';
 
@@ -42,6 +43,10 @@ export function EventLog({ entries }: EventLogProps) {
     scrollRef.current?.scrollToEnd({ animated: true });
   }, [entries.length]);
 
+  const visibleEntries = entries.filter(
+    (entry) => !(entry.kind === 'chat' && entry.senderId && isUserBlocked(entry.senderId)),
+  );
+
   return (
     <View style={styles.container}>
       <ScrollView
@@ -51,10 +56,10 @@ export function EventLog({ entries }: EventLogProps) {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
       >
-        {entries.length === 0 ? (
+        {visibleEntries.length === 0 ? (
           <Text style={styles.empty}>Room messages and game updates appear here.</Text>
         ) : (
-          entries.map((entry) => {
+          visibleEntries.map((entry) => {
             const meta = getKindMeta(entry.kind);
             return (
               <View key={entry.id} style={styles.line}>

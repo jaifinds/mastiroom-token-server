@@ -6,6 +6,7 @@ import {
 } from '@/constants';
 import { stripDangerousKeys } from '@/security';
 import type { CoinEconomyService } from '@/services/interfaces';
+import { reportAppError } from '@/services/telemetry/errorReporter';
 import type {
   CoinTransaction,
   CoinWalletState,
@@ -130,8 +131,8 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
         }))
         .sort((a, b) => b.rankPoints - a.rankPoints)
         .slice(0, 50);
-    } catch {
-      // Leave hydrated state as-is on transient offline read failure
+    } catch (err) {
+      reportAppError('economy.hydrateForUser', err);
     }
     this.emit();
   }
@@ -167,6 +168,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
       };
     }
 
+    const prevWallet = this.cloneWallet();
     this.processedKeys.add(idempotencyKey);
     const tx: CoinTransaction = {
       id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -183,7 +185,19 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
       balance: nextBalance,
       transactions: [tx, ...this.wallet.transactions.slice(0, 29)],
     };
-    await this.persist().catch(() => undefined);
+    try {
+      await this.persist();
+    } catch (err) {
+      // Roll back strictly on persistence failure — zero phantom coins!
+      this.wallet = prevWallet;
+      this.processedKeys.delete(idempotencyKey);
+      reportAppError('economy.recordTransaction', err);
+      return {
+        ok: false,
+        errorCode: 'NETWORK_ERROR',
+        errorMessage: 'Could not save coins. Check your internet connection and try again.',
+      };
+    }
     this.emit();
     return { ok: true, data: this.cloneWallet() };
   }
@@ -253,12 +267,28 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
     );
     if (!res.ok) return res;
 
+    const prevClaimed = this.wallet.dailyCheckInClaimedDate;
+    const prevStreak = this.wallet.dailyStreak;
     this.wallet = {
       ...this.wallet,
       dailyCheckInClaimedDate: dateKey,
       dailyStreak: nextStreak,
     };
-    await this.persist().catch(() => undefined);
+    try {
+      await this.persist();
+    } catch (err) {
+      this.wallet = {
+        ...this.wallet,
+        dailyCheckInClaimedDate: prevClaimed,
+        dailyStreak: prevStreak,
+      };
+      reportAppError('economy.claimDailyCheckIn', err);
+      return {
+        ok: false,
+        errorCode: 'NETWORK_ERROR',
+        errorMessage: 'Could not save daily check-in right now. Try again.',
+      };
+    }
     this.emit();
     return { ok: true, data: this.cloneWallet() };
   }
@@ -367,12 +397,23 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
       description: note,
       createdAt: Date.now(),
     };
+    const prevWallet = this.cloneWallet();
     this.wallet = {
       ...this.wallet,
       balance: clamped,
       transactions: [tx, ...this.wallet.transactions.slice(0, 29)],
     };
-    await this.persist().catch(() => undefined);
+    try {
+      await this.persist();
+    } catch (err) {
+      this.wallet = prevWallet;
+      reportAppError('economy.adminSetBalance', err);
+      return {
+        ok: false,
+        errorCode: 'NETWORK_ERROR',
+        errorMessage: 'Could not persist admin override to Firestore.',
+      };
+    }
     this.emit();
     return { ok: true, data: this.cloneWallet() };
   }
@@ -404,6 +445,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
     );
     if (!txResult.ok) return txResult;
 
+    const prevWallet = this.cloneWallet();
     this.wallet =
       item.kind === 'avatar'
         ? {
@@ -416,7 +458,17 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
             ownedBadgeIds: [...this.wallet.ownedBadgeIds, item.id],
             equippedBadgeId: item.id,
           };
-    await this.persist().catch(() => undefined);
+    try {
+      await this.persist();
+    } catch (err) {
+      this.wallet = prevWallet;
+      reportAppError('economy.purchaseCosmetic', err);
+      return {
+        ok: false,
+        errorCode: 'NETWORK_ERROR',
+        errorMessage: 'Could not complete cosmetic unlock right now. Try again.',
+      };
+    }
     this.emit();
     return { ok: true, data: this.cloneWallet() };
   }
@@ -439,12 +491,23 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
         errorMessage: `Unlock ${item.name} before equipping it.`,
       };
     }
+    const prevWallet = this.cloneWallet();
     this.wallet = {
       ...this.wallet,
       equippedAvatarId: item.kind === 'avatar' ? item.id : this.wallet.equippedAvatarId,
       equippedBadgeId: item.kind === 'badge' ? item.id : this.wallet.equippedBadgeId,
     };
-    await this.persist().catch(() => undefined);
+    try {
+      await this.persist();
+    } catch (err) {
+      this.wallet = prevWallet;
+      reportAppError('economy.equipCosmetic', err);
+      return {
+        ok: false,
+        errorCode: 'NETWORK_ERROR',
+        errorMessage: 'Could not save equipped cosmetic right now.',
+      };
+    }
     this.emit();
     return { ok: true, data: this.cloneWallet() };
   }

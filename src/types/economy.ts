@@ -50,7 +50,8 @@ export interface EconomyResult<T = CoinWalletState> {
     | 'ALREADY_OWNED'
     | 'NOT_OWNED'
     | 'AD_NOT_VERIFIED'
-    | 'UNAUTHORIZED_ADMIN';
+    | 'UNAUTHORIZED_ADMIN'
+    | 'NETWORK_ERROR';
   errorMessage?: string;
 }
 

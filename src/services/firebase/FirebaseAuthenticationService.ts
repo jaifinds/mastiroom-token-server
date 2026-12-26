@@ -8,6 +8,7 @@ import {
   savePersistedSession,
 } from '@/services/storage/sessionStorage';
 import type { AdminOverrideInput, PlayerProfile, ProfileUpdateInput, XpAwardResult } from '@/types';
+import { clearBlockedUsersMemory, hydrateBlockedUsers } from './safetyService';
 import type { FirebaseClientBundle } from './firebaseTypes';
 
 /**
@@ -115,7 +116,7 @@ export class FirebaseAuthenticationService implements AuthenticationService {
       displayName:
         typeof pubDoc?.displayName === 'string'
           ? pubDoc.displayName
-          : (defaults.displayName ?? 'SpyPlayer'),
+          : (defaults.displayName ?? 'MastiPlayer'),
       avatarId:
         typeof pubDoc?.avatarId === 'string' ? pubDoc.avatarId : DEFAULT_AVATAR_ID,
       dpUri: typeof pubDoc?.dpUri === 'string' ? pubDoc.dpUri : null,
@@ -148,6 +149,7 @@ export class FirebaseAuthenticationService implements AuthenticationService {
 
     this.currentPlayer = profile;
     void savePersistedSession(profile);
+    void hydrateBlockedUsers(profile.id);
     this.emit();
     return { ...profile };
   }
@@ -228,7 +230,7 @@ export class FirebaseAuthenticationService implements AuthenticationService {
     try {
       const user = await this.fb.auth.signInAnonymously();
       return await this.hydrateOrCreateProfile(user.uid, {
-        displayName: (preferredName ?? user.displayName ?? 'Aarya').trim().slice(0, 16) || 'Aarya',
+        displayName: (preferredName ?? user.displayName ?? 'Guest').trim().slice(0, 16) || 'Guest',
         authProvider: 'guest',
         isGuest: true,
         dob: DEFAULT_DOB,
@@ -505,6 +507,7 @@ export class FirebaseAuthenticationService implements AuthenticationService {
       }
       this.currentPlayer = null;
       this.processedXpKeys.clear();
+      clearBlockedUsersMemory();
       await clearPersistedSession();
       this.emit();
       return { ok: true, message: 'Account and profile data permanently deleted.' };
@@ -527,6 +530,7 @@ export class FirebaseAuthenticationService implements AuthenticationService {
   async signOut(): Promise<void> {
     await this.fb.auth.signOut();
     this.currentPlayer = null;
+    clearBlockedUsersMemory();
     await clearPersistedSession();
     this.emit();
   }

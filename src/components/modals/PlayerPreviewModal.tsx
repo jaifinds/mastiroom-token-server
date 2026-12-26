@@ -56,11 +56,15 @@ export function PlayerPreviewModal({
   const handleToggleBlock = async () => {
     if (!viewerUid) return;
     if (blocked) {
-      await unblockUser(viewerUid, player.id);
-      setSafetyFeedback(`${player.displayName} unblocked.`);
+      const res = await unblockUser(viewerUid, player.id);
+      setSafetyFeedback(res.ok ? `${player.displayName} unblocked.` : (res.error ?? 'Could not unblock.'));
     } else {
-      await blockUser(viewerUid, player.id);
-      setSafetyFeedback(`${player.displayName} blocked. Their messages will be hidden.`);
+      const res = await blockUser(viewerUid, player.id);
+      setSafetyFeedback(
+        res.ok
+          ? `${player.displayName} blocked. Their messages will be hidden.`
+          : (res.error ?? 'Could not block user.'),
+      );
     }
     setBlockedVersion((v) => v + 1);
   };

@@ -103,11 +103,14 @@ export function useGameController(
       rewardedRoundsRef.current.add(rewardKey);
 
       if (coinReward > 0) {
-        await services.economy.creditMatchReward(
+        const rewardRes = await services.economy.creditMatchReward(
           rewardKey,
           coinReward,
           `Round ${roundNumber} reward (${won ? 'Win' : 'Played'})`,
         );
+        if (!rewardRes.ok && rewardRes.errorCode !== 'DUPLICATE_REQUEST' && mountedRef.current) {
+          setErrorMessage(rewardRes.errorMessage ?? 'Could not save match reward coins.');
+        }
       }
 
       if (xpEarned > 0) {
@@ -454,11 +457,18 @@ export function useGameController(
             activeRoom.phase === 'DISCUSSION' ||
             activeRoom.phase === 'PLAYER_VOTE');
         if (options?.applyExitPenalty && isMidGame) {
-          await services.economy.deductEarlyExitPenalty(
+          const penaltyRes = await services.economy.deductEarlyExitPenalty(
             activeRoom.roomId,
             activeRoom.roundNumber,
             ECONOMY_CONFIG.earlyExitPenaltyCoins,
           );
+          if (
+            !penaltyRes.ok &&
+            penaltyRes.errorCode !== 'DUPLICATE_REQUEST' &&
+            mountedRef.current
+          ) {
+            setErrorMessage(penaltyRes.errorMessage ?? 'Could not record exit penalty.');
+          }
         }
         await services.room.leaveRoom(roomId, player.id);
         services.engine.clearRoomSecrets(roomId);

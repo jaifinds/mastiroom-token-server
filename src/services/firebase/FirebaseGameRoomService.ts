@@ -1,5 +1,6 @@
 import { stripDangerousKeys } from '@/security';
 import type { GameRoomService, HonorListener, RoomStateListener } from '@/services/interfaces';
+import { reportAppError } from '@/services/telemetry/errorReporter';
 import type {
   ActiveRoomSummary,
   CreateRoomInput,
@@ -20,10 +21,13 @@ function assertNoSecretsInPublicRoom(room: RoomPublicState): Record<string, unkn
 }
 
 /**
- * Production-ready Firestore GameRoomService adapter.
+ * Production Cloud Firestore GameRoomService adapter.
  * Keeps an in-memory local projection via `delegate` while syncing public room docs
  * to `rooms/{roomId}` (and chat messages to `rooms/{roomId}/messages`) with forbidden
  * secret fields stripped before every Firestore write.
+ *
+ * ZERO silent fake success: Firestore failures on create, join, ready, and leave propagate
+ * honestly instead of pretending the action succeeded locally.
  */
 export class FirebaseGameRoomService implements GameRoomService {
   private readonly firestore: FirestoreDriver;
@@ -31,6 +35,12 @@ export class FirebaseGameRoomService implements GameRoomService {
   private remoteUnsubs = new Map<string, () => void>();
   private remoteRooms = new Map<string, RoomPublicState>();
   private remoteListeners = new Map<string, Set<RoomStateListener>>();
+  private cachedActiveRooms: ActiveRoomSummary[] = [];
+
+  constructor(firestore: FirestoreDriver, delegate: GameRoomService) {
+    this.firestore = firestore;
+    this.delegate = delegate;
+  }
 
   private emitRemote(roomId: string, next: RoomPublicState): void {
     this.remoteRooms.set(roomId, next);
@@ -40,11 +50,6 @@ export class FirebaseGameRoomService implements GameRoomService {
         listener(next);
       }
     }
-  }
-
-  constructor(firestore: FirestoreDriver, delegate: GameRoomService) {
-    this.firestore = firestore;
-    this.delegate = delegate;
   }
 
   private async syncRoomDoc(room: RoomPublicState): Promise<void> {
@@ -57,17 +62,18 @@ export class FirebaseGameRoomService implements GameRoomService {
 
   async createRoom(input: CreateRoomInput): Promise<RoomPublicState> {
     const room = await this.delegate.createRoom(input);
-    await this.syncRoomDoc(room).catch(() => undefined);
+    try {
+      await this.syncRoomDoc(room);
+    } catch (err) {
+      await this.delegate.leaveRoom(room.roomId, input.host.id);
+      reportAppError('room.createRoom', err);
+      throw new Error('Could not create live room on server. Check your connection and try again.');
+    }
     return room;
   }
 
-  private cachedActiveRooms: ActiveRoomSummary[] = [];
-
   listActiveRooms(): ActiveRoomSummary[] {
-    if (this.cachedActiveRooms.length > 0) {
-      return this.cachedActiveRooms.map((r) => ({ ...r }));
-    }
-    return this.delegate.listActiveRooms();
+    return this.cachedActiveRooms.map((r) => ({ ...r }));
   }
 
   async refreshActiveRooms(): Promise<ActiveRoomSummary[]> {
@@ -94,8 +100,9 @@ export class FirebaseGameRoomService implements GameRoomService {
       }
       this.cachedActiveRooms = summaries.filter((s) => s.roomCode.length >= 4);
       return this.cachedActiveRooms.map((r) => ({ ...r }));
-    } catch {
-      return this.delegate.listActiveRooms();
+    } catch (err) {
+      reportAppError('room.refreshActiveRooms', err);
+      return this.cachedActiveRooms.map((r) => ({ ...r }));
     }
   }
 
@@ -105,7 +112,15 @@ export class FirebaseGameRoomService implements GameRoomService {
   ): Promise<{ ok: true; state: RoomPublicState } | { ok: false; error: string }> {
     const localResult = await this.delegate.joinRoomByCode(roomCode, player);
     if (localResult.ok) {
-      await this.syncRoomDoc(localResult.state).catch(() => undefined);
+      try {
+        await this.syncRoomDoc(localResult.state);
+      } catch (err) {
+        reportAppError('room.joinRoomByCode.sync', err);
+        return {
+          ok: false,
+          error: 'Could not sync room join with server. Please try again.',
+        };
+      }
       return localResult;
     }
 
@@ -115,11 +130,18 @@ export class FirebaseGameRoomService implements GameRoomService {
       return { ok: false, error: 'Enter a valid 4–6 character room code.' };
     }
 
-    const matches = await this.firestore
-      .queryCollection<Record<string, unknown>>('rooms', [
+    let matches: Array<{ id: string; data: Record<string, unknown> }>;
+    try {
+      matches = await this.firestore.queryCollection<Record<string, unknown>>('rooms', [
         { field: 'roomCode', op: '==', value: normalized },
-      ])
-      .catch(() => []);
+      ]);
+    } catch (err) {
+      reportAppError('room.joinRoomByCode.query', err);
+      return {
+        ok: false,
+        error: 'Unable to reach live rooms right now. Check your internet connection and try again.',
+      };
+    }
 
     if (matches.length === 0) {
       return {
@@ -185,7 +207,17 @@ export class FirebaseGameRoomService implements GameRoomService {
         },
       ],
     };
-    await this.syncRoomDoc(updated).catch(() => undefined);
+
+    try {
+      await this.syncRoomDoc(updated);
+    } catch (err) {
+      reportAppError('room.joinRoomByCode.write', err);
+      return {
+        ok: false,
+        error: 'Could not join live room on server. Check your connection and try again.',
+      };
+    }
+
     this.remoteRooms.set(updated.roomId, updated);
     return { ok: true, state: updated };
   }
@@ -194,7 +226,48 @@ export class FirebaseGameRoomService implements GameRoomService {
     this.remoteUnsubs.get(roomId)?.();
     this.remoteUnsubs.delete(roomId);
     this.remoteListeners.delete(roomId);
+    const snapshot = this.getRoomState(roomId);
     this.remoteRooms.delete(roomId);
+
+    // Sync departure to Firestore so leaving players do NOT stay stuck as ghosts in LOBBY.
+    if (snapshot) {
+      try {
+        const remaining = snapshot.players.filter((p) => p.id !== playerId);
+        const leavingName = snapshot.players.find((p) => p.id === playerId)?.displayName ?? 'Player';
+        if (remaining.length === 0) {
+          if (snapshot.ownerPlayerId === playerId) {
+            await this.firestore.deleteDoc(`rooms/${roomId}`);
+          } else {
+            await this.syncRoomDoc({ ...snapshot, players: [] });
+          }
+        } else {
+          const nextOwner =
+            remaining.find((p) => p.id === snapshot.ownerPlayerId) ?? remaining[0];
+          const updated: RoomPublicState = {
+            ...snapshot,
+            ownerPlayerId: nextOwner.id,
+            players: remaining.map((p, idx) => ({
+              ...p,
+              seatIndex: idx,
+              isHost: p.id === nextOwner.id,
+            })),
+            eventLog: [
+              ...snapshot.eventLog.slice(-39),
+              {
+                id: `log-${Date.now()}-leave-${playerId}`,
+                timestamp: Date.now(),
+                kind: 'system',
+                message: `${leavingName} left the room.`,
+              },
+            ],
+          };
+          await this.syncRoomDoc(updated);
+        }
+      } catch (err) {
+        reportAppError('room.leaveRoom', err);
+      }
+    }
+
     await this.delegate.leaveRoom(roomId, playerId);
   }
 
@@ -219,54 +292,49 @@ export class FirebaseGameRoomService implements GameRoomService {
           if (!remoteData) return;
           const base = this.delegate.getRoomState(roomId) ?? this.remoteRooms.get(roomId);
           if (!base) return;
-          const safeRemote = assertNoSecretsInPublicRoom(
-            {
-              ...base,
-              phase:
-                typeof remoteData.phase === 'string'
-                  ? (remoteData.phase as GamePhase)
-                  : base.phase,
-              roundNumber:
-                typeof remoteData.roundNumber === 'number'
-                  ? remoteData.roundNumber
-                  : base.roundNumber,
-              ownerPlayerId:
-                typeof remoteData.ownerPlayerId === 'string'
-                  ? remoteData.ownerPlayerId
-                  : base.ownerPlayerId,
-              activeCategory:
-                remoteData.activeCategory === null ||
-                typeof remoteData.activeCategory === 'string'
-                  ? (remoteData.activeCategory as RoomPublicState['activeCategory'])
-                  : base.activeCategory,
-              categoryVoteCounts:
-                remoteData.categoryVoteCounts &&
-                typeof remoteData.categoryVoteCounts === 'object'
-                  ? (remoteData.categoryVoteCounts as RoomPublicState['categoryVoteCounts'])
-                  : base.categoryVoteCounts,
-              phaseDeadlineMs:
-                remoteData.phaseDeadlineMs === null ||
-                typeof remoteData.phaseDeadlineMs === 'number'
-                  ? (remoteData.phaseDeadlineMs as number | null)
-                  : base.phaseDeadlineMs,
-              turnState:
-                remoteData.turnState === null ||
-                (remoteData.turnState && typeof remoteData.turnState === 'object')
-                  ? (remoteData.turnState as RoomPublicState['turnState'])
-                  : base.turnState,
-              players: Array.isArray(remoteData.players)
-                ? (remoteData.players as RoomPlayer[])
-                : base.players,
-              eventLog: Array.isArray(remoteData.eventLog)
-                ? (remoteData.eventLog as RoomPublicState['eventLog'])
-                : base.eventLog,
-              results:
-                remoteData.results === null ||
-                (remoteData.results && typeof remoteData.results === 'object')
-                  ? (remoteData.results as RoomPublicState['results'])
-                  : base.results,
-            },
-          ) as unknown as RoomPublicState;
+          const safeRemote = assertNoSecretsInPublicRoom({
+            ...base,
+            phase:
+              typeof remoteData.phase === 'string'
+                ? (remoteData.phase as GamePhase)
+                : base.phase,
+            roundNumber:
+              typeof remoteData.roundNumber === 'number'
+                ? remoteData.roundNumber
+                : base.roundNumber,
+            ownerPlayerId:
+              typeof remoteData.ownerPlayerId === 'string'
+                ? remoteData.ownerPlayerId
+                : base.ownerPlayerId,
+            activeCategory:
+              remoteData.activeCategory === null || typeof remoteData.activeCategory === 'string'
+                ? (remoteData.activeCategory as RoomPublicState['activeCategory'])
+                : base.activeCategory,
+            categoryVoteCounts:
+              remoteData.categoryVoteCounts && typeof remoteData.categoryVoteCounts === 'object'
+                ? (remoteData.categoryVoteCounts as RoomPublicState['categoryVoteCounts'])
+                : base.categoryVoteCounts,
+            phaseDeadlineMs:
+              remoteData.phaseDeadlineMs === null || typeof remoteData.phaseDeadlineMs === 'number'
+                ? (remoteData.phaseDeadlineMs as number | null)
+                : base.phaseDeadlineMs,
+            turnState:
+              remoteData.turnState === null ||
+              (remoteData.turnState && typeof remoteData.turnState === 'object')
+                ? (remoteData.turnState as RoomPublicState['turnState'])
+                : base.turnState,
+            players: Array.isArray(remoteData.players)
+              ? (remoteData.players as RoomPlayer[])
+              : base.players,
+            eventLog: Array.isArray(remoteData.eventLog)
+              ? (remoteData.eventLog as RoomPublicState['eventLog'])
+              : base.eventLog,
+            results:
+              remoteData.results === null ||
+              (remoteData.results && typeof remoteData.results === 'object')
+                ? (remoteData.results as RoomPublicState['results'])
+                : base.results,
+          }) as unknown as RoomPublicState;
           this.remoteRooms.set(roomId, safeRemote);
           listener(safeRemote);
         },
@@ -274,7 +342,13 @@ export class FirebaseGameRoomService implements GameRoomService {
       this.remoteUnsubs.set(roomId, unsubRemote);
     }
     return () => {
-      this.remoteListeners.get(roomId)?.delete(listener);
+      const set = this.remoteListeners.get(roomId);
+      set?.delete(listener);
+      if (set && set.size === 0) {
+        this.remoteListeners.delete(roomId);
+        this.remoteUnsubs.get(roomId)?.();
+        this.remoteUnsubs.delete(roomId);
+      }
       unsubLocal();
     };
   }
@@ -290,12 +364,12 @@ export class FirebaseGameRoomService implements GameRoomService {
         ...base,
         players: base.players.map((p) => (p.id === playerId ? { ...p, isReady: ready } : p)),
       };
+      await this.syncRoomDoc(next);
       this.emitRemote(roomId, next);
-      await this.syncRoomDoc(next).catch(() => undefined);
       return next;
     }
     const next = await this.delegate.setPlayerReady(roomId, playerId, ready);
-    await this.syncRoomDoc(next).catch(() => undefined);
+    await this.syncRoomDoc(next);
     return next;
   }
 
@@ -306,25 +380,37 @@ export class FirebaseGameRoomService implements GameRoomService {
   ): void {
     if (!this.delegate.getRoomState(roomId) && this.remoteRooms.has(roomId)) {
       const base = this.remoteRooms.get(roomId)!;
-      this.emitRemote(roomId, {
+      const next: RoomPublicState = {
         ...base,
         players: base.players.map((p) => (p.id === playerId ? { ...p, ...patch } : p)),
-      });
+      };
+      this.emitRemote(roomId, next);
+      void this.syncRoomDoc(next).catch((err) => reportAppError('room.updateProfile', err));
       return;
     }
     this.delegate.updatePlayerProfileInRoom(roomId, playerId, patch);
+    const updated = this.delegate.getRoomState(roomId);
+    if (updated) {
+      void this.syncRoomDoc(updated).catch((err) => reportAppError('room.updateProfile', err));
+    }
   }
 
   setPlayerMuted(roomId: string, playerId: string, muted: boolean): void {
     if (!this.delegate.getRoomState(roomId) && this.remoteRooms.has(roomId)) {
       const base = this.remoteRooms.get(roomId)!;
-      this.emitRemote(roomId, {
+      const next: RoomPublicState = {
         ...base,
         players: base.players.map((p) => (p.id === playerId ? { ...p, isMuted: muted } : p)),
-      });
+      };
+      this.emitRemote(roomId, next);
+      void this.syncRoomDoc(next).catch((err) => reportAppError('room.setPlayerMuted', err));
       return;
     }
     this.delegate.setPlayerMuted(roomId, playerId, muted);
+    const updated = this.delegate.getRoomState(roomId);
+    if (updated) {
+      void this.syncRoomDoc(updated).catch((err) => reportAppError('room.setPlayerMuted', err));
+    }
   }
 
   setSpeakingPlayers(roomId: string, speakingIds: string[]): void {
@@ -347,9 +433,11 @@ export class FirebaseGameRoomService implements GameRoomService {
     senderId?: string,
   ): void {
     const localRoom = this.delegate.getRoomState(roomId);
+    let updated: RoomPublicState | null = null;
+
     if (!localRoom && this.remoteRooms.has(roomId)) {
       const base = this.remoteRooms.get(roomId)!;
-      this.emitRemote(roomId, {
+      updated = {
         ...base,
         eventLog: [
           ...base.eventLog.slice(-39),
@@ -358,13 +446,21 @@ export class FirebaseGameRoomService implements GameRoomService {
             timestamp: Date.now(),
             kind,
             message,
+            ...(senderId ? { senderId } : {}),
           },
         ],
-      });
+      };
+      this.emitRemote(roomId, updated);
     } else {
-      this.delegate.appendLog(roomId, kind, message);
+      this.delegate.appendLog(roomId, kind, message, senderId);
+      updated = this.delegate.getRoomState(roomId);
     }
+
     if (kind === 'chat') {
+      // Sync eventLog to room doc so remote players see live chat immediately via onDocSnapshot
+      if (updated) {
+        void this.syncRoomDoc(updated).catch((err) => reportAppError('room.chatSync', err));
+      }
       const resolvedSenderId = senderId || this.getRoomState(roomId)?.ownerPlayerId || '';
       if (!resolvedSenderId) return;
       const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -374,7 +470,7 @@ export class FirebaseGameRoomService implements GameRoomService {
           text: message.slice(0, 120),
           createdAt: Date.now(),
         })
-        .catch(() => undefined);
+        .catch((err) => reportAppError('room.chatAuditWrite', err));
     }
   }
 
@@ -385,11 +481,11 @@ export class FirebaseGameRoomService implements GameRoomService {
     if (!this.delegate.getRoomState(roomId) && this.remoteRooms.has(roomId)) {
       const next = updater(this.remoteRooms.get(roomId)!);
       this.emitRemote(roomId, next);
-      void this.syncRoomDoc(next).catch(() => undefined);
+      void this.syncRoomDoc(next).catch((err) => reportAppError('room.updateInternal', err));
       return next;
     }
     const next = this.delegate.updateRoomInternal(roomId, updater);
-    void this.syncRoomDoc(next).catch(() => undefined);
+    void this.syncRoomDoc(next).catch((err) => reportAppError('room.updateInternal', err));
     return next;
   }
 

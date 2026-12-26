@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ECONOMY_CONFIG, REWARDED_AD_STREAK_CONFIG, XP_CONFIG } from '@/constants';
+import { AD_MESSAGES, ECONOMY_CONFIG, REWARDED_AD_STREAK_CONFIG, XP_CONFIG } from '@/constants';
 import { RATE_LIMIT_POLICIES, rateLimiter } from '@/security';
 import { services } from '@/services/ServiceContainer';
 import type { CoinWalletState, EconomyResult, LeaderboardEntry, PlayerProfile } from '@/types';
@@ -165,7 +165,7 @@ export function useWallet(player: PlayerProfile | null) {
       });
 
       if (adResult.status === 'no_ad' || adResult.status === 'error') {
-        const msg = adResult.errorMessage ?? 'No ads found. Try again after some time.';
+        const msg = adResult.errorMessage ?? AD_MESSAGES.noAdFound;
         if (mountedRef.current) {
           setFeedback({ kind: 'error', message: msg });
         }

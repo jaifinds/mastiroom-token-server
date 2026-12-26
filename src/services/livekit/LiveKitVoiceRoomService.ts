@@ -185,6 +185,15 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
 
   async requestMicrophonePermission(): Promise<MicPermissionState> {
     if (!this.driver) {
+      if (this.strictProduction) {
+        this.state = {
+          ...this.state,
+          micPermission: 'denied',
+          errorMessage: 'LiveKit native driver is unavailable in this build.',
+        };
+        this.emit();
+        return 'denied';
+      }
       return this.fallback.requestMicrophonePermission();
     }
     const permission = await this.driver.requestMicrophonePermission();
@@ -326,7 +335,19 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
   }
 
   async setMicEnabled(enabled: boolean): Promise<VoiceRoomState> {
-    if (this.usingFallback || !this.driver) {
+    if (!this.driver) {
+      if (this.strictProduction) {
+        this.state = {
+          ...this.state,
+          isMicEnabled: false,
+          errorMessage: 'LiveKit native driver is unavailable in this build.',
+        };
+        this.emit();
+        return this.getState();
+      }
+      return this.fallback.setMicEnabled(enabled);
+    }
+    if (this.usingFallback) {
       return this.fallback.setMicEnabled(enabled);
     }
     await this.driver.setMicrophoneEnabled(enabled);
@@ -336,7 +357,18 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
   }
 
   async setSpeakerEnabled(enabled: boolean): Promise<VoiceRoomState> {
-    if (this.usingFallback || !this.driver) {
+    if (!this.driver) {
+      if (this.strictProduction) {
+        this.state = {
+          ...this.state,
+          errorMessage: 'LiveKit native driver is unavailable in this build.',
+        };
+        this.emit();
+        return this.getState();
+      }
+      return this.fallback.setSpeakerEnabled(enabled);
+    }
+    if (this.usingFallback) {
       return this.fallback.setSpeakerEnabled(enabled);
     }
     await this.driver.setSpeakerOutputEnabled(enabled);

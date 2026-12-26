@@ -199,9 +199,15 @@ function mintToken(params) {
 
 function verifyFirebaseIdTokenIfEnabled(req) {
   const enforce = cleanEnvValue(process.env.VERIFY_FIREBASE_AUTH).toLowerCase() === 'true';
-  const webApiKey = cleanEnvValue(process.env.FIREBASE_WEB_API_KEY);
-  if (!enforce || !webApiKey) {
+  if (!enforce) {
     return Promise.resolve({ ok: true });
+  }
+  const webApiKey = cleanEnvValue(process.env.FIREBASE_WEB_API_KEY);
+  if (!webApiKey) {
+    return Promise.resolve({
+      ok: false,
+      error: 'Server auth verification is misconfigured (missing FIREBASE_WEB_API_KEY).',
+    });
   }
   const authHeader = (req.headers && (req.headers.authorization || req.headers.Authorization)) || '';
   const match = /^Bearer\s+(.+)$/i.exec(String(authHeader).trim());

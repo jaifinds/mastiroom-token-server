@@ -10,6 +10,7 @@ import type {
   HangoutRoomListener,
   HangoutVoiceRoomService,
 } from '@/services/interfaces';
+import { reportAppError } from '@/services/telemetry/errorReporter';
 import type {
   CreateHangoutRoomInput,
   HangoutChatMessage,
@@ -84,7 +85,10 @@ export class FirebaseHangoutVoiceRoomService implements HangoutVoiceRoomService 
     this.listListeners.add(listener);
     void this.fetchActiveRooms()
       .then((rooms) => listener(rooms))
-      .catch(() => listener([]));
+      .catch((err) => {
+        reportAppError('hangout.subscribeRooms', err);
+        listener([]);
+      });
 
     const timer = setInterval(() => {
       void this.fetchActiveRooms()
@@ -292,6 +296,8 @@ export class FirebaseHangoutVoiceRoomService implements HangoutVoiceRoomService 
       p.id === participantId ? { ...p, isMuted: muted, isSpeaking: muted ? false : p.isSpeaking } : p,
     );
     await this.firestore.setDoc(`hangout_rooms/${roomId}`, { participants }, true);
+    this.localCache.set(roomId, { ...cached, participants });
+    this.emitList();
   }
 
   setSpeakingParticipants(roomId: string, speakingIds: string[]): void {

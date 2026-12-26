@@ -25,12 +25,17 @@ function generateRoomCode(length = 6): string {
   return code;
 }
 
-function makeLog(kind: EventLogEntry['kind'], message: string): EventLogEntry {
+function makeLog(
+  kind: EventLogEntry['kind'],
+  message: string,
+  senderId?: string,
+): EventLogEntry {
   return {
     id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     timestamp: Date.now(),
     kind,
     message,
+    ...(senderId ? { senderId } : {}),
   };
 }
 
@@ -484,12 +489,13 @@ export class MockGameRoomService implements GameRoomService {
     roomId: string,
     kind: EventLogEntry['kind'],
     message: string,
+    senderId?: string,
   ): void {
     const state = this.rooms.get(roomId);
     if (!state) return;
     this.rooms.set(roomId, {
       ...state,
-      eventLog: [...state.eventLog.slice(-39), makeLog(kind, message)],
+      eventLog: [...state.eventLog.slice(-39), makeLog(kind, message, senderId)],
     });
     this.emit(roomId);
   }

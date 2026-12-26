@@ -70,14 +70,21 @@ function parseBody(req) {
 
 function verifyFirebaseAuthIfConfigured(req) {
   const enforce = cleanEnvValue(process.env.VERIFY_FIREBASE_AUTH).toLowerCase() === 'true';
+  if (!enforce) {
+    return Promise.resolve({ ok: true, verified: false, uid: null, email: null });
+  }
   const webApiKey = cleanEnvValue(process.env.FIREBASE_WEB_API_KEY);
-  if (!enforce || !webApiKey) {
-    return Promise.resolve({ ok: true, uid: null, email: null });
+  if (!webApiKey) {
+    return Promise.resolve({
+      ok: false,
+      verified: false,
+      error: 'Server auth verification is misconfigured (missing FIREBASE_WEB_API_KEY).',
+    });
   }
   const authHeader = (req.headers && (req.headers.authorization || req.headers.Authorization)) || '';
   const match = /^Bearer\s+(.+)$/i.exec(String(authHeader).trim());
   if (!match || !match[1]) {
-    return Promise.resolve({ ok: false, error: 'Missing Authorization Bearer token.' });
+    return Promise.resolve({ ok: false, verified: false, error: 'Missing Authorization Bearer token.' });
   }
   return fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(webApiKey)}`,
@@ -88,17 +95,18 @@ function verifyFirebaseAuthIfConfigured(req) {
     },
   )
     .then(async (r) => {
-      if (!r.ok) return { ok: false, error: 'Invalid or expired Firebase ID token.' };
+      if (!r.ok) return { ok: false, verified: false, error: 'Invalid or expired Firebase ID token.' };
       const data = await r.json();
       const user = data && Array.isArray(data.users) ? data.users[0] : null;
-      if (!user || !user.localId) return { ok: false, error: 'User not found.' };
+      if (!user || !user.localId) return { ok: false, verified: false, error: 'User not found.' };
       return {
         ok: true,
+        verified: true,
         uid: String(user.localId),
         email: typeof user.email === 'string' ? user.email.trim().toLowerCase() : null,
       };
     })
-    .catch(() => ({ ok: false, error: 'Failed to verify authentication.' }));
+    .catch(() => ({ ok: false, verified: false, error: 'Failed to verify authentication.' }));
 }
 
 function isAuthorizedAdmin(identity) {
@@ -282,7 +290,14 @@ module.exports = async function handler(req, res) {
     }
 
     if (action === 'admin_ping') {
-      if (!isAuthorizedAdmin({ uid: auth.uid || body.uid, email: auth.email || body.email })) {
+      if (!auth.verified) {
+        sendJson(res, 401, {
+          error: 'Verified Firebase Auth token required for admin actions (enable VERIFY_FIREBASE_AUTH).',
+          code: 'AUTH_REQUIRED',
+        });
+        return;
+      }
+      if (!isAuthorizedAdmin({ uid: auth.uid, email: auth.email })) {
         sendJson(res, 403, { error: 'Admin access required.', code: 'FORBIDDEN' });
         return;
       }

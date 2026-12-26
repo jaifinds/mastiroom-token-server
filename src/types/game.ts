@@ -92,6 +92,7 @@ export interface EventLogEntry {
   timestamp: number;
   kind: 'system' | 'join' | 'phase' | 'vote' | 'honor' | 'turn' | 'chat' | 'error';
   message: string;
+  senderId?: string;
 }
 
 export interface RoundVoteSummary {

@@ -1,7 +1,6 @@
 import { ENV_CONFIG } from '@/config';
-import { AD_UNITS } from '@/constants';
+import { AD_MESSAGES, AD_UNITS } from '@/constants';
 import type { AdvertisingService, RewardedAdOutcomeHint } from '@/services/interfaces';
-import { AD_MESSAGES } from '@/services/mock';
 import type {
   AdConsentState,
   AdDiagnosticsSnapshot,
