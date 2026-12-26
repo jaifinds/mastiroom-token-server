@@ -110,6 +110,9 @@ export class AdMobAdvertisingService implements AdvertisingService {
           status: 'not_required',
           canRequestPersonalizedAds: false,
         };
+        this.rewardedState = 'error';
+        this.rewardedLastError = 'AdMob native driver is unavailable in this build.';
+        this.lastAttemptAt = Date.now();
         return this.getConsentState();
       }
       this.consentState = await this.fallback.requestConsentIfRequired();
@@ -133,7 +136,15 @@ export class AdMobAdvertisingService implements AdvertisingService {
   }
 
   async preloadRewardedAd(): Promise<void> {
-    if (!this.driver?.preloadRewarded) return;
+    if (!this.driver) {
+      if (this.strictProduction) {
+        this.lastAttemptAt = Date.now();
+        this.rewardedState = 'error';
+        this.rewardedLastError = 'AdMob native driver is unavailable in this build.';
+      }
+      return;
+    }
+    if (!this.driver.preloadRewarded) return;
     if (this.preloadInFlight) return this.preloadInFlight;
 
     this.clearRetryTimer();

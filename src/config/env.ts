@@ -15,6 +15,9 @@ export const OFFICIAL_GOOGLE_TEST_AD_UNITS = {
   rewarded: 'ca-app-pub-3940256099942544/5224354917',
 } as const;
 
+export const DEFAULT_LIVEKIT_TOKEN_ENDPOINT =
+  'https://mastiroom-token-server.vercel.app/api/livekit-token';
+
 export const PRODUCTION_ADMOB_DEFAULTS = {
   androidAppId: 'ca-app-pub-3756046847365600~3822282086',
   bannerUnitId: 'ca-app-pub-3756046847365600/4512547223',
@@ -73,6 +76,38 @@ function cleanAdAppId(value: string | undefined, fallback: string): string {
   return AD_APP_ID_REGEX.test(candidate) ? candidate : fallback;
 }
 
+function cleanTokenEndpoint(value: string | undefined, useDefaultFallback: boolean): string {
+  const candidate = cleanEnv(value, '');
+  if (!candidate) {
+    return useDefaultFallback ? DEFAULT_LIVEKIT_TOKEN_ENDPOINT : '';
+  }
+  const lower = candidate.toLowerCase();
+  const isPlaceholder =
+    lower.includes('your-free-host') ||
+    lower.includes('example.com') ||
+    lower.includes('localhost.invalid');
+  if (isPlaceholder) {
+    return useDefaultFallback ? DEFAULT_LIVEKIT_TOKEN_ENDPOINT : '';
+  }
+  return candidate;
+}
+
+export function getEasUpdateChannel(): string | null {
+  if (process.env.NODE_ENV === 'test') {
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const updates = require('expo-updates') as { channel?: string | null };
+    if (typeof updates?.channel === 'string' && updates.channel.trim().length > 0) {
+      return updates.channel.trim().toLowerCase();
+    }
+  } catch {
+    // expo-updates unavailable (Node / local dev)
+  }
+  return null;
+}
+
 export function isDevRuntime(): boolean {
   if (typeof __DEV__ !== 'undefined') {
     return Boolean(__DEV__);
@@ -89,24 +124,15 @@ export function isPreviewAdTestMode(): boolean {
   if (cleanEnv(process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS).toLowerCase() === 'true') {
     return true;
   }
-  if (process.env.NODE_ENV === 'test') {
-    return false;
-  }
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const updates = require('expo-updates') as { channel?: string | null };
-    if (typeof updates?.channel === 'string' && updates.channel.toLowerCase() === 'preview') {
-      return true;
-    }
-  } catch {
-    // expo-updates unavailable (Node / local dev)
-  }
-  return false;
+  return getEasUpdateChannel() === 'preview';
 }
 
 export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
   const devMode = forceDev ?? isDevRuntime();
-  const useTestAdUnits = devMode || (!forceDev && isPreviewAdTestMode());
+  const channel = forceDev === undefined ? getEasUpdateChannel() : null;
+  const isProductionChannel = channel === 'production';
+  const isPreviewChannel = channel === 'preview';
+  const useTestAdUnits = devMode || (!forceDev && !isProductionChannel && isPreviewAdTestMode());
 
   // Static process.env.EXPO_PUBLIC_* accesses allow Expo/Metro to inline values at build time.
   // Rejects blank or malformed unit IDs (e.g. App ID with "~" pasted into a Unit ID slot).
@@ -129,9 +155,22 @@ export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
     ? OFFICIAL_GOOGLE_TEST_AD_UNITS.interstitial
     : prodInterstitial;
 
+  const rawMockFlag = cleanEnv(process.env.EXPO_PUBLIC_USE_MOCK_SERVICES, '').toLowerCase();
+  // SAFETY INVARIANT:
+  // - EAS `production` channel: ALWAYS false (stale .env can NEVER ship mock mode).
+  // - EAS `preview` channel or non-dev runtime: defaults to false when unset; only enabled
+  //   if explicitly set to 'true'.
+  // - Dev / Jest runtime: defaults to true unless explicitly set to 'false'.
+  const useMockServices = isProductionChannel
+    ? false
+    : isPreviewChannel || !devMode
+      ? rawMockFlag === 'true'
+      : rawMockFlag !== 'false';
+
+  const useEndpointFallback = !devMode || isPreviewChannel || isProductionChannel;
+
   return {
-    useMockServices:
-      cleanEnv(process.env.EXPO_PUBLIC_USE_MOCK_SERVICES, 'true').toLowerCase() !== 'false',
+    useMockServices,
     supportEmail: cleanEnv(
       process.env.EXPO_PUBLIC_SUPPORT_EMAIL,
       'jaidwivediofficial@gmail.com',
@@ -179,7 +218,10 @@ export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
       ),
       region: cleanEnv(process.env.EXPO_PUBLIC_LIVEKIT_REGION, 'eu-central-1'),
       projectId: cleanEnv(process.env.EXPO_PUBLIC_LIVEKIT_PROJECT_ID, 'p_67rps8dczbw'),
-      tokenEndpoint: cleanEnv(process.env.EXPO_PUBLIC_LIVEKIT_TOKEN_ENDPOINT),
+      tokenEndpoint: cleanTokenEndpoint(
+        process.env.EXPO_PUBLIC_LIVEKIT_TOKEN_ENDPOINT,
+        useEndpointFallback,
+      ),
     },
     admob: {
       androidAppId: cleanAdAppId(

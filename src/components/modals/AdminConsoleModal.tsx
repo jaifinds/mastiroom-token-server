@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { ENV_CONFIG } from '@/config';
 import type { OtaUpdateState } from '@/hooks/useOtaUpdates';
+import { getProductionBootstrapStatus } from '@/services/bootstrapProduction';
 import {
   fetchModerationReports,
   resolveModerationReport,
@@ -157,14 +158,20 @@ export function AdminConsoleModal({
     }
     const consent = services.ads.getConsentState();
     const cfg = services.ads.getAdUnitConfig();
+    const boot = getProductionBootstrapStatus();
+    const reason = ENV_CONFIG.useMockServices
+      ? 'Mock mode active (EXPO_PUBLIC_USE_MOCK_SERVICES=true) — real AdMob disabled.'
+      : boot.driverErrors.admob
+        ? `AdMob init failed: ${boot.driverErrors.admob}`
+        : 'Native AdMob diagnostics unavailable.';
     setAdDiag({
       sdkInitialized: false,
       consentStatus: consent.status,
       usingNonPersonalizedFallback: !consent.canRequestPersonalizedAds,
-      rewardedState: 'idle',
-      rewardedLastError: null,
-      bannerState: 'idle',
-      bannerLastError: null,
+      rewardedState: ENV_CONFIG.useMockServices ? 'idle' : 'error',
+      rewardedLastError: reason,
+      bannerState: ENV_CONFIG.useMockServices ? 'idle' : 'error',
+      bannerLastError: reason,
       lastAttemptAt: null,
       androidAppId: ENV_CONFIG.admob.androidAppId,
       bannerUnitId: cfg.bannerUnitId,
@@ -203,11 +210,17 @@ export function AdminConsoleModal({
       return;
     }
     const healthUrl = endpoint.replace(/\/api\/livekit-token\/?$/, '/api/health');
+    const host = healthUrl.replace(/^https?:\/\//i, '').split('/')[0] || healthUrl;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
     const started = Date.now();
     try {
-      const res = await fetch(healthUrl, { method: 'GET' });
+      const res = await fetch(healthUrl, {
+        method: 'GET',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
       const latencyMs = Date.now() - started;
-      const data = (await res.json()) as Partial<HealthSnapshot>;
+      const data = (await res.json().catch(() => ({}))) as Partial<HealthSnapshot>;
       setHealth({
         status: `HTTP ${res.status}`,
         latencyMs,
@@ -216,8 +229,17 @@ export function AdminConsoleModal({
         keyFormatValid: Boolean(data.keyFormatValid),
         missingEnv: Array.isArray(data.missingEnv) ? data.missingEnv : [],
       });
-    } catch {
-      setHealth({ status: 'Unreachable / Network Error' });
+    } catch (err) {
+      const isTimeout =
+        err && typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError';
+      const detail = isTimeout
+        ? 'Timed out after 8s'
+        : err instanceof Error
+          ? err.message
+          : 'Network error';
+      setHealth({ status: `Unreachable (${host}): ${detail}` });
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }, [isAdmin]);
 
@@ -319,13 +341,22 @@ export function AdminConsoleModal({
     setIsTestingAd(true);
     setFeedback(null);
     try {
-      await services.ads.preloadRewardedAd?.();
+      if (!services.ads.preloadRewardedAd || !services.ads.getDiagnostics) {
+        refreshAdDiagnostics();
+        setFeedback(
+          ENV_CONFIG.useMockServices
+            ? 'Mock mode is active — rebuild/OTA with EXPO_PUBLIC_USE_MOCK_SERVICES=false to load real AdMob ads.'
+            : 'Native AdMob preload driver is unavailable in this build.',
+        );
+        return;
+      }
+      await services.ads.preloadRewardedAd();
       refreshAdDiagnostics();
-      const snap = services.ads.getDiagnostics?.();
+      const snap = services.ads.getDiagnostics();
       setFeedback(
-        snap?.rewardedState === 'ready'
+        snap.rewardedState === 'ready'
           ? 'Rewarded ad loaded & ready!'
-          : `Ad load state: ${snap?.rewardedState ?? 'idle'}${snap?.rewardedLastError ? ` (${snap.rewardedLastError})` : ''}`,
+          : `Ad load state: ${snap.rewardedState}${snap.rewardedLastError ? ` (${snap.rewardedLastError})` : ''}`,
       );
     } finally {
       setIsTestingAd(false);
@@ -351,6 +382,7 @@ export function AdminConsoleModal({
     }
 
     const healthUrl = endpoint.replace(/\/api\/livekit-token\/?$/, '/api/health');
+    const host = endpoint.replace(/^https?:\/\//i, '').split('/')[0] || endpoint;
     let healthStatus = 'Error';
     let healthLatencyMs: number | null = null;
     let tokenEndpointStatus = 'Error';
@@ -358,9 +390,22 @@ export function AdminConsoleModal({
     let authHeaderIncluded = false;
     let detail = '';
 
+    const fetchWithTimeout = async (url: string, init: RequestInit, ms = 8000): Promise<Response> => {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), ms) : null;
+      try {
+        return await fetch(url, {
+          ...init,
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
     try {
       const t0 = Date.now();
-      const hRes = await fetch(healthUrl, { method: 'GET' });
+      const hRes = await fetchWithTimeout(healthUrl, { method: 'GET' });
       healthLatencyMs = Date.now() - t0;
       healthStatus = `HTTP ${hRes.status} (${healthLatencyMs}ms)`;
       const hJson = (await hRes.json().catch(() => ({}))) as Partial<HealthSnapshot>;
@@ -372,8 +417,12 @@ export function AdminConsoleModal({
         keyFormatValid: Boolean(hJson.keyFormatValid),
         missingEnv: Array.isArray(hJson.missingEnv) ? hJson.missingEnv : [],
       });
-    } catch {
-      healthStatus = 'Network Error';
+    } catch (err) {
+      const isTimeout =
+        err && typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError';
+      healthStatus = isTimeout
+        ? `Timed out (${host})`
+        : `Unreachable (${host})`;
     }
 
     try {
@@ -384,7 +433,7 @@ export function AdminConsoleModal({
         authHeaderIncluded = true;
       }
 
-      const tkRes = await fetch(endpoint, {
+      const tkRes = await fetchWithTimeout(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -399,6 +448,9 @@ export function AdminConsoleModal({
       if (!tkRes.ok) {
         const errBody = (await tkRes.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
         detail = String(errBody.error ?? errBody.code ?? 'Token request failed').slice(0, 120);
+        if (tkRes.status === 401 && !authHeaderIncluded) {
+          detail += ' (No Firebase session token — sign out and sign in again.)';
+        }
       } else {
         const data = (await tkRes.json()) as { token?: string; url?: string; serverUrl?: string };
         const token = typeof data.token === 'string' ? data.token.trim() : '';
@@ -707,6 +759,17 @@ export function AdminConsoleModal({
                   <DiagRow label="LiveKit URL OK" value={String(health?.urlValid ?? false)} />
                   <DiagRow label="Key Format OK" value={String(health?.keyFormatValid ?? false)} />
                   <DiagRow label="Mock Mode" value={String(ENV_CONFIG.useMockServices)} />
+                  <DiagRow
+                    label="Token Endpoint Host"
+                    value={
+                      ENV_CONFIG.livekit.tokenEndpoint
+                        ? ENV_CONFIG.livekit.tokenEndpoint.replace(/^https?:\/\//i, '').split('/')[0]
+                        : 'Missing'
+                    }
+                  />
+                  {Object.entries(getProductionBootstrapStatus().driverErrors).map(([k, v]) => (
+                    <DiagRow key={k} label={`${k} init err`} value={v} />
+                  ))}
 
                   <Pressable
                     disabled={isTestingVoice}

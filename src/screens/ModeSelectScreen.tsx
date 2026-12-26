@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { AppButton, AvatarBadge, BannerAdSlot } from '@/components/ui';
 import { BrandEmblem } from '@/components/ui/BrandEmblem';
-import { STAKES_CONFIG } from '@/constants';
+import { STAKES_CONFIG, SPY_QUEUE_OPTIONS, SPY_VARIANT_OPTIONS } from '@/constants';
 import { services } from '@/services/ServiceContainer';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
 import type { StakeTier } from '@/types';
@@ -46,7 +46,9 @@ export function ModeSelectScreen({
   onOpenSubmitWords,
 }: ModeSelectScreenProps) {
   const [selectedWordless, setSelectedWordless] = useState<boolean | null>(null);
+  const [selectedQueue, setSelectedQueue] = useState<StakeTier>('classic');
   const adConfig = services.ads.getAdUnitConfig();
+  const [wordOpt, wordlessOpt] = SPY_VARIANT_OPTIONS;
 
   const handleStakePick = (stake: StakeTier) => {
     if (selectedWordless === null) return;
@@ -129,13 +131,45 @@ export function ModeSelectScreen({
             </Text>
           </View>
 
-          {/* Two Glossy Illustrated Mode Buttons */}
+          {/* Unranked vs Ranked Queue Selector */}
+          <View style={styles.queueToggleWrap}>
+            {SPY_QUEUE_OPTIONS.map((q) => {
+              const active = selectedQueue === q.id;
+              return (
+                <Pressable
+                  key={q.id}
+                  onPress={() => setSelectedQueue(q.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Select ${q.label} queue`}
+                  style={[styles.queuePill, active && styles.queuePillActive]}
+                >
+                  <Ionicons
+                    name={q.id === 'ranked' ? 'trophy' : 'game-controller'}
+                    size={16}
+                    color={active ? '#451A03' : '#E0F2FE'}
+                  />
+                  <Text style={[styles.queueText, active && styles.queueTextActive]}>
+                    {q.label} ({STAKES_CONFIG[q.id].entryFee} Coins)
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Two Glossy Mode Buttons: Word & Wordless */}
           <View style={styles.modesWrap}>
             <Pressable
-              onPress={() => setSelectedWordless(false)}
+              onPress={() => {
+                const fee = STAKES_CONFIG[selectedQueue].entryFee;
+                if (coinBalance < fee) {
+                  setSelectedWordless(false);
+                  return;
+                }
+                onStartModeWithStake(false, selectedQueue);
+              }}
               disabled={isJoining}
               accessibilityRole="button"
-              accessibilityLabel="Select Who's the Spy mode"
+              accessibilityLabel="Select Word mode"
               style={({ pressed }) => [
                 styles.bevelOuterGold,
                 Shadows.hero,
@@ -152,10 +186,8 @@ export function ModeSelectScreen({
                   <Image source={CLASSIC_MASCOT} style={styles.mascotImg} resizeMode="cover" />
                 </View>
                 <View style={styles.modeCopy}>
-                  <Text style={styles.modeTitleGold}>Who&apos;s the Spy</Text>
-                  <Text style={styles.modeSubGold}>
-                    Spies have different words from villagers
-                  </Text>
+                  <Text style={styles.modeTitleGold}>{wordOpt.title}</Text>
+                  <Text style={styles.modeSubGold}>{wordOpt.subtitle}</Text>
                 </View>
                 <View style={styles.sheriffBadge}>
                   <Ionicons name="star" size={18} color="#92400E" />
@@ -164,10 +196,17 @@ export function ModeSelectScreen({
             </Pressable>
 
             <Pressable
-              onPress={() => setSelectedWordless(true)}
+              onPress={() => {
+                const fee = STAKES_CONFIG[selectedQueue].entryFee;
+                if (coinBalance < fee) {
+                  setSelectedWordless(true);
+                  return;
+                }
+                onStartModeWithStake(true, selectedQueue);
+              }}
               disabled={isJoining}
               accessibilityRole="button"
-              accessibilityLabel="Select Wordless Spy mode"
+              accessibilityLabel="Select Wordless mode"
               style={({ pressed }) => [
                 styles.bevelOuterCyan,
                 Shadows.hero,
@@ -184,8 +223,8 @@ export function ModeSelectScreen({
                   <Image source={WORDLESS_MASCOT} style={styles.mascotImg} resizeMode="cover" />
                 </View>
                 <View style={styles.modeCopy}>
-                  <Text style={styles.modeTitleCyan}>Wordless Spy</Text>
-                  <Text style={styles.modeSubCyan}>Spies have no words</Text>
+                  <Text style={styles.modeTitleCyan}>{wordlessOpt.title}</Text>
+                  <Text style={styles.modeSubCyan}>{wordlessOpt.subtitle}</Text>
                 </View>
                 <Text style={styles.bigQ}>?</Text>
               </LinearGradient>
@@ -282,7 +321,8 @@ export function ModeSelectScreen({
                 Your Balance: {coinBalance.toLocaleString()} coins
               </Text>
 
-              {(['classic', 'ranked'] as const).map((tier) => {
+              {SPY_QUEUE_OPTIONS.map((queue) => {
+                const tier = queue.id;
                 const cfg = STAKES_CONFIG[tier];
                 const affordable = coinBalance >= cfg.entryFee;
                 return (
@@ -315,10 +355,10 @@ export function ModeSelectScreen({
                       />
                     </View>
                     <View style={styles.stakeCopy}>
-                      <Text style={[Typography.cardTitle, styles.stakeName]}>{cfg.label}</Text>
+                      <Text style={[Typography.cardTitle, styles.stakeName]}>{queue.label}</Text>
                       <Text style={[Typography.caption, styles.stakeSub]}>
                         {affordable
-                          ? cfg.description
+                          ? queue.subtitle
                           : `Need ${cfg.entryFee} Coins — tap to Earn Coins`}
                       </Text>
                     </View>
@@ -442,6 +482,36 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   modesWrap: { gap: Spacing.md },
+  queueToggleWrap: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(15,23,42,0.46)',
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    padding: 4,
+    gap: 6,
+  },
+  queuePill: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: Radii.pill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+  },
+  queuePillActive: {
+    backgroundColor: '#FDE047',
+  },
+  queueText: {
+    color: '#E0F2FE',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  queueTextActive: {
+    color: '#451A03',
+  },
   bevelOuterGold: {
     borderRadius: 26,
     borderWidth: 2,

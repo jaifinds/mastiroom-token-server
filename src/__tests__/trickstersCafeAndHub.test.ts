@@ -1,0 +1,297 @@
+import {
+  HOME_MAIN_GAMES,
+  SPY_QUEUE_OPTIONS,
+  SPY_VARIANT_OPTIONS,
+} from '@/constants/gameHub';
+import {
+  TRICKSTERS_CONSTANTS,
+  TRICKSTERS_RULES_SLIDES,
+  advanceToFusePenalty,
+  buildTrickstersDeck,
+  cutTrickstersFuse,
+  dealTrickstersRound,
+  isCardMatchingTheme,
+  playTrickstersCards,
+  resolveTrickstersQuestion,
+} from '@/domain/trickstersCafe';
+import { FirebaseTrickstersCafeService } from '@/services/firebase/FirebaseTrickstersCafeService';
+import { createServiceContainer } from '@/services/ServiceContainer';
+import type { TrickstersEngineSnapshot, TrickstersPlayerSeat } from '@/types/tricksters';
+
+function makeSeats(count = 4): TrickstersPlayerSeat[] {
+  return Array.from({ length: count }, (_, idx) => ({
+    id: `p-${idx + 1}`,
+    displayName: `Player ${idx + 1}`,
+    avatarId: 'av-sky',
+    rank: 'Gold',
+    level: 1,
+    hatId: 'fedora',
+    seatIndex: idx,
+    isOwner: idx === 0,
+    isConnected: true,
+    isEliminated: false,
+    isSpectating: false,
+    fusesCut: 0,
+    handCount: 0,
+  }));
+}
+
+function makeSnapshot(seats = makeSeats(4)): TrickstersEngineSnapshot {
+  return {
+    room: {
+      roomId: 'tc-room-1',
+      roomCode: 'CAFE24',
+      mode: 'standard',
+      isPrivate: false,
+      ownerPlayerId: seats[0].id,
+      entryFee: 0,
+      basePoints: 0,
+      phase: 'MATCHMAKING',
+      roundNumber: 0,
+      themeCard: null,
+      players: seats,
+      maxPlayers: 4,
+      activeTurnPlayerId: null,
+      turnDeadlineMs: null,
+      lastPlay: null,
+      revealResult: null,
+      fuseState: null,
+      winnerPlayerId: null,
+      bulletComments: [],
+      updatedAt: 0,
+    },
+    handsByPlayerId: {},
+    playedCardsById: {},
+    realFuseByPlayerId: {},
+  };
+}
+
+describe('Home Screen Game Hub & Who\'s The Spy Sub-Options', () => {
+  it('shows strictly 2 main games on Home: Tricksters Cafe and Who\'s The Spy', () => {
+    expect(HOME_MAIN_GAMES).toHaveLength(2);
+    expect(HOME_MAIN_GAMES.map((g) => g.title)).toEqual([
+      'Tricksters Cafe',
+      "Who's The Spy",
+    ]);
+  });
+
+  it('exposes Word/Wordless modes and Unranked/Ranked options inside Who\'s The Spy', () => {
+    expect(SPY_VARIANT_OPTIONS.map((v) => v.id)).toEqual(['word', 'wordless']);
+    expect(SPY_VARIANT_OPTIONS.map((v) => v.isWordlessSpy)).toEqual([false, true]);
+    expect(SPY_QUEUE_OPTIONS.map((q) => q.label)).toEqual(['Unranked', 'Ranked']);
+    expect(SPY_QUEUE_OPTIONS.map((q) => q.id)).toEqual(['classic', 'ranked']);
+  });
+});
+
+describe('Tricksters Cafe Rules Engine (Up to Rules Slide 4 / 02:31)', () => {
+  it('builds the exact 20-card deck (6 Sun, 6 Moon, 6 Star, 2 Magician) and 4 rules slides', () => {
+    const deck = buildTrickstersDeck();
+    expect(deck).toHaveLength(TRICKSTERS_CONSTANTS.totalDeckSize);
+    expect(deck.filter((c) => c.kind === 'sun')).toHaveLength(6);
+    expect(deck.filter((c) => c.kind === 'moon')).toHaveLength(6);
+    expect(deck.filter((c) => c.kind === 'star')).toHaveLength(6);
+    expect(deck.filter((c) => c.kind === 'magician')).toHaveLength(2);
+    expect(TRICKSTERS_RULES_SLIDES).toHaveLength(4);
+  });
+
+  it('deals 5 cards to each of the 4 players and treats Magician as wild for any Theme', () => {
+    const dealt = dealTrickstersRound(makeSnapshot(), () => 0.1, 1000);
+    expect(dealt.room.phase).toBe('TURN_ACTIVE');
+    expect(['sun', 'moon', 'star']).toContain(dealt.room.themeCard);
+
+    let totalDealt = 0;
+    for (const p of dealt.room.players) {
+      expect(dealt.handsByPlayerId[p.id]).toHaveLength(5);
+      expect(p.handCount).toBe(5);
+      totalDealt += dealt.handsByPlayerId[p.id].length;
+    }
+    expect(totalDealt).toBe(20);
+
+    expect(isCardMatchingTheme({ id: 'm1', kind: 'magician' }, 'sun')).toBe(true);
+    expect(isCardMatchingTheme({ id: 'm1', kind: 'magician' }, 'moon')).toBe(true);
+    expect(isCardMatchingTheme({ id: 'm1', kind: 'magician' }, 'star')).toBe(true);
+    expect(isCardMatchingTheme({ id: 's1', kind: 'sun' }, 'moon')).toBe(false);
+  });
+
+  it('validates 1–3 card plays, resolves honest (green -> questioner penalized) and bluff (red -> previous penalized)', () => {
+    const base = dealTrickstersRound(makeSnapshot(), () => 0.0, 1000);
+    const controlled: TrickstersEngineSnapshot = {
+      ...base,
+      room: {
+        ...base.room,
+        themeCard: 'sun',
+        activeTurnPlayerId: 'p-1',
+      },
+      handsByPlayerId: {
+        'p-1': [
+          { id: 'sun-1', kind: 'sun' },
+          { id: 'mag-1', kind: 'magician' },
+          { id: 'moon-1', kind: 'moon' },
+          { id: 'sun-2', kind: 'sun' },
+        ],
+        'p-2': [
+          { id: 'star-1', kind: 'star' },
+          { id: 'sun-3', kind: 'sun' },
+        ],
+        'p-3': [{ id: 'moon-2', kind: 'moon' }],
+        'p-4': [{ id: 'star-2', kind: 'star' }],
+      },
+    };
+
+    // Reject 0 cards or 4 cards
+    expect(() => playTrickstersCards(controlled, 'p-1', [])).toThrow(/1 and 3/);
+    expect(() =>
+      playTrickstersCards(controlled, 'p-1', ['sun-1', 'mag-1', 'moon-1', 'sun-2']),
+    ).toThrow(/1 and 3/);
+
+    // Honest play (Theme + Magician wild) -> Question fails -> questioner p-2 gets penalty
+    const afterHonest = playTrickstersCards(controlled, 'p-1', ['sun-1', 'mag-1'], 2000);
+    expect(afterHonest.room.activeTurnPlayerId).toBe('p-2');
+    const honestReveal = resolveTrickstersQuestion(afterHonest, 'p-2', false, 3000);
+    expect(honestReveal.room.revealResult?.questionSucceeded).toBe(false);
+    expect(honestReveal.room.revealResult?.penalizedPlayerId).toBe('p-2');
+    expect(honestReveal.room.revealResult?.revealedCards.every((c) => c.matchesTheme)).toBe(true);
+
+    // Bluff play (includes Moon on Sun theme) -> Question succeeds -> p-1 gets penalty
+    const afterBluff = playTrickstersCards(controlled, 'p-1', ['sun-1', 'moon-1'], 2000);
+    const bluffReveal = resolveTrickstersQuestion(afterBluff, 'p-2', false, 3000);
+    expect(bluffReveal.room.revealResult?.questionSucceeded).toBe(true);
+    expect(bluffReveal.room.revealResult?.penalizedPlayerId).toBe('p-1');
+    expect(bluffReveal.room.revealResult?.revealedCards.find((c) => c.id === 'moon-1')?.matchesTheme).toBe(false);
+  });
+
+  it('auto-questions when only 1 active player has cards left', () => {
+    const base = dealTrickstersRound(makeSnapshot(makeSeats(2)), () => 0.0, 1000);
+    const twoPlayer: TrickstersEngineSnapshot = {
+      ...base,
+      room: {
+        ...base.room,
+        themeCard: 'star',
+        activeTurnPlayerId: 'p-1',
+      },
+      handsByPlayerId: {
+        'p-1': [{ id: 'moon-1', kind: 'moon' }],
+        'p-2': [{ id: 'star-1', kind: 'star' }],
+      },
+    };
+    const after = playTrickstersCards(twoPlayer, 'p-1', ['moon-1'], 2000);
+    expect(after.room.phase).toBe('REVEAL');
+    expect(after.room.revealResult?.wasAutoQuestion).toBe(true);
+    expect(after.room.revealResult?.penalizedPlayerId).toBe('p-1');
+  });
+
+  it('enforces the 3-fuse (3/3) penalty rule: safe cut reduces fuses, live cut eliminates and crowns winner', () => {
+    const base = dealTrickstersRound(makeSnapshot(makeSeats(2)), () => 0.0, 1000);
+    const readyForReveal: TrickstersEngineSnapshot = {
+      ...base,
+      room: {
+        ...base.room,
+        phase: 'REVEAL',
+        themeCard: 'sun',
+        revealResult: {
+          questionerId: 'p-2',
+          questionerName: 'Player 2',
+          questionedId: 'p-1',
+          questionedName: 'Player 1',
+          questionSucceeded: true,
+          penalizedPlayerId: 'p-1',
+          penalizedPlayerName: 'Player 1',
+          wasAutoQuestion: false,
+          revealedCards: [{ id: 'moon-1', kind: 'moon', matchesTheme: false }],
+        },
+      },
+      realFuseByPlayerId: { 'p-1': 2, 'p-2': 0 },
+    };
+
+    const inPenalty = advanceToFusePenalty(readyForReveal, 2000);
+    expect(inPenalty.room.phase).toBe('PENALTY_FUSE');
+
+    // Cut safe wire 0 -> player survives with 2/3 fuses remaining
+    const afterSafe = cutTrickstersFuse(inPenalty, 'p-1', 0, 3000);
+    expect(afterSafe.room.phase).toBe('ROUND_END');
+    expect(afterSafe.room.fuseState?.exploded).toBe(false);
+    expect(afterSafe.room.players.find((p) => p.id === 'p-1')?.fusesCut).toBe(1);
+
+    // Cut real live wire 2 -> BOOM, p-1 eliminated & p-2 wins!
+    const retryPenalty: TrickstersEngineSnapshot = {
+      ...afterSafe,
+      room: {
+        ...afterSafe.room,
+        phase: 'PENALTY_FUSE',
+        fuseState: {
+          targetPlayerId: 'p-1',
+          targetPlayerName: 'Player 1',
+          cutWireIndices: [0],
+          exploded: false,
+          lastCutIndex: 0,
+        },
+      },
+    };
+    const afterBoom = cutTrickstersFuse(retryPenalty, 'p-1', 2, 4000);
+    expect(afterBoom.room.phase).toBe('GAME_OVER');
+    expect(afterBoom.room.fuseState?.exploded).toBe(true);
+    expect(afterBoom.room.winnerPlayerId).toBe('p-2');
+    expect(afterBoom.room.players.find((p) => p.id === 'p-1')?.isEliminated).toBe(true);
+    expect(afterBoom.room.players.find((p) => p.id === 'p-1')?.isSpectating).toBe(true);
+  });
+
+  it('wires zero mock bots in production container for Tricksters Cafe', async () => {
+    const store = new Map<string, Record<string, unknown>>();
+    const container = createServiceContainer(
+      {
+        firebase: {
+          auth: {
+            getCurrentUser: () => null,
+            signInAnonymously: async () => ({
+              uid: 'u1',
+              isAnonymous: true,
+              email: null,
+              phoneNumber: null,
+              displayName: 'Host',
+            }),
+            signInWithGoogleIdToken: async () => ({
+              uid: 'u1',
+              isAnonymous: false,
+              email: 'a@b.com',
+              phoneNumber: null,
+              displayName: 'Host',
+            }),
+            getIdToken: async () => 'tok',
+            deleteCurrentUser: async () => undefined,
+            signOut: async () => undefined,
+          },
+          firestore: {
+            getDoc: async <T extends Record<string, unknown>>(p: string) =>
+              (store.get(p) as T | undefined) ?? null,
+            setDoc: async (p, d, merge) => {
+              store.set(p, merge ? { ...(store.get(p) ?? {}), ...d } : d);
+            },
+            deleteDoc: async (p) => {
+              store.delete(p);
+            },
+            queryCollection: async () => [],
+            onDocSnapshot: () => () => undefined,
+          },
+        },
+      },
+      false,
+    );
+
+    expect(container.tricksters).toBeInstanceOf(FirebaseTrickstersCafeService);
+    const created = await container.tricksters!.matchOrCreateRoom(
+      'standard',
+      {
+        id: 'u1',
+        displayName: 'Host',
+        avatarId: 'av-sky',
+        rank: 'Gold',
+        level: 2,
+        hatId: 'fedora',
+      },
+      false,
+    );
+    expect(created.players).toHaveLength(1);
+    expect(created.maxPlayers).toBe(4);
+    expect(created.phase).toBe('MATCHMAKING');
+  });
+});

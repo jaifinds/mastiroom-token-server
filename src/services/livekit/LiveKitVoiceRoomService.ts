@@ -90,24 +90,41 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
     }
 
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    let sentAuthHeader = false;
     if (this.getAuthToken) {
       const idToken = await this.getAuthToken();
       if (idToken) {
         headers.Authorization = `Bearer ${idToken}`;
+        sentAuthHeader = true;
       }
     }
 
-    const res = await this.fetchFn(this.tokenEndpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        roomName: sanitizedRoom,
-        identity,
-        participantIdentity: identity,
-        participantName: identity,
-        canPublish: true,
-      }),
-    });
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 10_000) : null;
+    let res: Awaited<ReturnType<LiveKitFetchFn>>;
+    try {
+      res = await this.fetchFn(this.tokenEndpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          roomName: sanitizedRoom,
+          identity,
+          participantIdentity: identity,
+          participantName: identity,
+          canPublish: true,
+        }),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch (err) {
+      const host = this.tokenEndpoint.replace(/^https?:\/\//i, '').split('/')[0] || this.tokenEndpoint;
+      if (err && typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError') {
+        throw new Error(`Voice token server timed out after 10s (${host}). Check your internet connection.`);
+      }
+      const raw = err instanceof Error ? err.message : 'Network error';
+      throw new Error(`Voice token server unreachable (${host}): ${raw}`);
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
 
     if (!res.ok) {
       let detail = '';
@@ -127,6 +144,9 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
         if (res.status >= 500) {
           detail = ': Token server crashed before returning JSON. Check Vercel deployment logs.';
         }
+      }
+      if (res.status === 401 && !sentAuthHeader) {
+        detail += ' (No Firebase session token available — please sign out and sign in again.)';
       }
       throw new Error(`Voice token error (HTTP ${res.status})${detail}`);
     }

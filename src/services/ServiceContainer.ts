@@ -6,6 +6,7 @@ import {
   FirebaseFriendsService,
   FirebaseGameRoomService,
   FirebaseHangoutVoiceRoomService,
+  FirebaseTrickstersCafeService,
   FirebaseWordSubmissionService,
   attachSafetyFirestore,
   type FirebaseClientBundle,
@@ -21,6 +22,7 @@ import type {
   VoiceRoomService,
   WordSubmissionService,
 } from '@/services/interfaces';
+import type { TrickstersCafeService } from '@/services/interfaces/TrickstersCafeService';
 import { LiveKitVoiceRoomService, type LiveKitClientDriver } from '@/services/livekit';
 import {
   MockAdvertisingService,
@@ -51,6 +53,7 @@ export interface ServiceContainer {
   economy: CoinEconomyService;
   ads: AdvertisingService;
   submissions: WordSubmissionService;
+  tricksters: TrickstersCafeService | null;
 }
 
 /**
@@ -128,8 +131,12 @@ export function createServiceContainer(
       : mockAds;
 
   const engine = new MockGameEngineService(room);
+  const tricksters: TrickstersCafeService | null =
+    !useMock && drivers.firebase
+      ? new FirebaseTrickstersCafeService(drivers.firebase.firestore)
+      : null;
 
-  return { auth, friends, room, hangout, engine, voice, economy, ads, submissions };
+  return { auth, friends, room, hangout, engine, voice, economy, ads, submissions, tricksters };
 }
 
 export const services: ServiceContainer = createServiceContainer();
@@ -148,4 +155,5 @@ export function registerProductionDrivers(drivers: ProductionNativeDrivers): voi
   services.economy = next.economy;
   services.ads = next.ads;
   services.submissions = next.submissions;
+  services.tricksters = next.tricksters;
 }

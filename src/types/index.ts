@@ -6,3 +6,4 @@ export * from './tasks';
 export * from './voice';
 export * from './hangout';
 export * from './ads';
+export * from './tricksters';

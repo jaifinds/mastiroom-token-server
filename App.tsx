@@ -17,6 +17,7 @@ import { HangoutRoomScreen } from '@/screens/HangoutRoomScreen';
 import { HomeScreen } from '@/screens/HomeScreen';
 import { LoginScreen } from '@/screens/LoginScreen';
 import { ModeSelectScreen } from '@/screens/ModeSelectScreen';
+import { TrickstersCafeScreen } from '@/screens/TrickstersCafeScreen';
 import { VoiceRoomScreen } from '@/screens/VoiceRoomScreen';
 import { VoiceRoomsHubScreen } from '@/screens/VoiceRoomsHubScreen';
 import {
@@ -53,6 +54,7 @@ function SpyVoiceApp() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [showModeSelect, setShowModeSelect] = useState(false);
+  const [showTrickstersCafe, setShowTrickstersCafe] = useState(false);
   const [showVoiceRoomsHub, setShowVoiceRoomsHub] = useState(false);
   const [hubFriendsVisible, setHubFriendsVisible] = useState(false);
   const [hubProfileVisible, setHubProfileVisible] = useState(false);
@@ -152,6 +154,10 @@ function SpyVoiceApp() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (game.room || hangout.activeRoom) return false;
+      if (showTrickstersCafe) {
+        setShowTrickstersCafe(false);
+        return true;
+      }
       if (showModeSelect) {
         setShowModeSelect(false);
         return true;
@@ -163,7 +169,7 @@ function SpyVoiceApp() {
       return false;
     });
     return () => sub.remove();
-  }, [game.room, hangout.activeRoom, showModeSelect, showVoiceRoomsHub]);
+  }, [game.room, hangout.activeRoom, showModeSelect, showTrickstersCafe, showVoiceRoomsHub]);
 
   const handleGuestLogin = useCallback(async (preferredName?: string) => {
     setAuthLoading(true);
@@ -235,6 +241,7 @@ function SpyVoiceApp() {
       await game.leaveRoom();
     }
     setShowModeSelect(false);
+    setShowTrickstersCafe(false);
     setShowVoiceRoomsHub(false);
     setAdminConsoleVisible(false);
     setAdminWelcomeDismissed(false);
@@ -249,6 +256,7 @@ function SpyVoiceApp() {
       await game.leaveRoom();
     }
     setShowModeSelect(false);
+    setShowTrickstersCafe(false);
     setShowVoiceRoomsHub(false);
     await services.auth.deleteAccount();
   }, [game, hangout]);
@@ -486,6 +494,22 @@ function SpyVoiceApp() {
         />
       </>
     );
+  } else if (showTrickstersCafe) {
+    activeScreen = (
+      <>
+        <StatusBar style="light" />
+        <TrickstersCafeScreen
+          player={player}
+          coinBalance={walletState.wallet.balance}
+          equippedAvatarId={walletState.wallet.equippedAvatarId}
+          onExitToHome={() => setShowTrickstersCafe(false)}
+          onOpenEarnCoins={() => {
+            setShowTrickstersCafe(false);
+            setOpenEconomyTrigger((n) => n + 1);
+          }}
+        />
+      </>
+    );
   } else if (showModeSelect) {
     activeScreen = (
       <>
@@ -620,6 +644,7 @@ function SpyVoiceApp() {
         onClearFriendsFeedback={friendsState.clearFeedback}
         onClearRoomError={game.clearError}
         onRefreshActiveRooms={game.refreshActiveRooms}
+        onOpenTrickstersCafe={() => setShowTrickstersCafe(true)}
         onOpenModeSelect={() => setShowModeSelect(true)}
         onOpenVoiceRoomsHub={() => setShowVoiceRoomsHub(true)}
         onQuickPlay={(isWordlessSpy = false) => {

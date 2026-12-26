@@ -6,4 +6,5 @@ export * from './FirebaseHangoutVoiceRoomService';
 export * from './FirebaseFriendsService';
 export * from './FirebaseCoinEconomyService';
 export * from './FirebaseWordSubmissionService';
+export * from './FirebaseTrickstersCafeService';
 export * from './safetyService';

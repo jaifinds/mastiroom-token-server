@@ -3,7 +3,7 @@ import { Image, ImageBackground, Pressable, ScrollView, StyleSheet, Text, View }
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { AvatarBadge, BannerAdSlot } from '@/components/ui';
+import { AvatarBadge, BannerAdSlot, BrandEmblem } from '@/components/ui';
 import {
   CreateRoomModal,
   DailyTasksModal,
@@ -14,7 +14,7 @@ import {
   RankingModal,
   SubmitWordsModal,
 } from '@/components/modals';
-import { ECONOMY_CONFIG } from '@/constants';
+import { HOME_MAIN_GAMES } from '@/constants';
 import { services } from '@/services/ServiceContainer';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
 import type {
@@ -34,8 +34,6 @@ import type {
 
 import HUB_HEADER_BG from '../../assets/images/hub_header_bg.jpg';
 import HERO_SPY_BANNER from '../../assets/images/hero_whos_the_spy.jpg';
-import WORDLESS_CARD_BG from '../../assets/images/card_wordless_spy.jpg';
-import RANKED_BANNER_BG from '../../assets/images/banner_ranked_spy.jpg';
 
 interface HomeScreenProps {
   player: PlayerProfile;
@@ -77,6 +75,7 @@ interface HomeScreenProps {
   onClearFriendsFeedback: () => void;
   onClearRoomError: () => void;
   onRefreshActiveRooms: () => void;
+  onOpenTrickstersCafe: () => void;
   onOpenModeSelect: () => void;
   onOpenVoiceRoomsHub: () => void;
   onQuickPlay: (isWordlessSpy?: boolean) => void;
@@ -148,10 +147,11 @@ export function HomeScreen({
   onClearFriendsFeedback,
   onClearRoomError,
   onRefreshActiveRooms,
+  onOpenTrickstersCafe,
   onOpenModeSelect,
   onOpenVoiceRoomsHub,
   onQuickPlay: _onQuickPlay,
-  onRankedPlay,
+  onRankedPlay: _onRankedPlay,
   onCreateCustomRoom,
   onJoinByCode,
   onDailyCheckIn,
@@ -197,7 +197,7 @@ export function HomeScreen({
   }, [onClearWalletFeedback, openEconomyTrigger]);
 
   const adConfig = services.ads.getAdUnitConfig();
-  const canAffordRanked = wallet.balance >= ECONOMY_CONFIG.rankedEntryFee;
+  const [trickstersGame, spyGame] = HOME_MAIN_GAMES;
 
   const openEconomy = (tab: 'coins' | 'shop') => {
     onClearWalletFeedback();
@@ -380,7 +380,10 @@ export function HomeScreen({
 
             {/* Section Header: "Games" + "Game Room" pill */}
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Games</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <BrandEmblem size={28} />
+                <Text style={styles.sectionTitle}>Games</Text>
+              </View>
               <Pressable
                 onPress={openJoinModal}
                 accessibilityRole="button"
@@ -391,12 +394,54 @@ export function HomeScreen({
               </Pressable>
             </View>
 
-            {/* Primary Illustrated Banner: Who's the Spy */}
+            {/* MAIN GAME 1: Tricksters Cafe (warm dark tavern bluffing card game, copyright-safe icons) */}
+            <Pressable
+              onPress={onOpenTrickstersCafe}
+              disabled={isJoining}
+              accessibilityRole="button"
+              accessibilityLabel="Open Tricksters Cafe"
+              style={({ pressed }) => [
+                styles.framedBanner,
+                styles.tavernBannerBorder,
+                Shadows.hero,
+                { opacity: isJoining ? 0.7 : pressed ? 0.94 : 1 },
+              ]}
+            >
+              <LinearGradient
+                colors={['#2A1E17', '#5C3A21', '#1A110C']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+              <View style={styles.tavernCardRow}>
+                <View style={styles.bannerTextWrap}>
+                  <View style={styles.tavernChip}>
+                    <Ionicons name="sparkles" size={11} color="#451A03" />
+                    <Text style={styles.tavernChipText}>{trickstersGame.badge}</Text>
+                  </View>
+                  <Text style={styles.tavernTitle}>{trickstersGame.title}</Text>
+                  <Text style={styles.tavernSub}>{trickstersGame.subtitle}</Text>
+                </View>
+                <View style={styles.tavernMiniCards}>
+                  <View style={[styles.miniCard, { backgroundColor: '#FDE68A', transform: [{ rotate: '-10deg' }] }]}>
+                    <Ionicons name="sunny" size={16} color="#92400E" />
+                  </View>
+                  <View style={[styles.miniCard, { backgroundColor: '#DBEAFE', marginLeft: -10, transform: [{ rotate: '4deg' }] }]}>
+                    <Ionicons name="moon" size={16} color="#1E3A8A" />
+                  </View>
+                  <View style={[styles.miniCard, { backgroundColor: '#D1FAE5', marginLeft: -10, transform: [{ rotate: '16deg' }] }]}>
+                    <Ionicons name="star" size={16} color="#065F46" />
+                  </View>
+                </View>
+              </View>
+            </Pressable>
+
+            {/* MAIN GAME 2: Who's The Spy (opens Word / Wordless + Unranked / Ranked selector) */}
             <Pressable
               onPress={onOpenModeSelect}
               disabled={isJoining}
               accessibilityRole="button"
-              accessibilityLabel="Open Who's the Spy lobby"
+              accessibilityLabel="Open Who's The Spy mode selector"
               style={({ pressed }) => [
                 styles.framedBanner,
                 Shadows.hero,
@@ -405,103 +450,20 @@ export function HomeScreen({
             >
               <Image source={HERO_SPY_BANNER} style={styles.bannerImg} resizeMode="cover" />
               <LinearGradient
-                colors={['rgba(13,71,161,0.5)', 'rgba(13,71,161,0.06)']}
+                colors={['rgba(13,71,161,0.72)', 'rgba(13,71,161,0.18)']}
                 start={{ x: 0, y: 0.5 }}
-                end={{ x: 0.65, y: 0.5 }}
+                end={{ x: 0.75, y: 0.5 }}
                 style={StyleSheet.absoluteFill}
               />
               <View style={styles.bannerTextWrap}>
                 <View style={styles.liveChip}>
                   <View style={styles.liveDot} />
-                  <Text style={styles.liveChipText}>LIVE VOICE • 3–6</Text>
+                  <Text style={styles.liveChipText}>{spyGame.badge}</Text>
                 </View>
-                <Text style={styles.heroTitle}>Who&apos;s the Spy</Text>
-                <Text style={styles.heroSub}>Tap to enter Jokoo</Text>
+                <Text style={styles.heroTitle}>{spyGame.title}</Text>
+                <Text style={styles.heroSub}>{spyGame.subtitle}</Text>
               </View>
             </Pressable>
-
-            {/* Illustrated Ranked Spy Banner */}
-            <Pressable
-              onPress={() => {
-                if (!canAffordRanked) {
-                  openEconomy('coins');
-                  return;
-                }
-                onRankedPlay();
-              }}
-              disabled={isJoining}
-              accessibilityRole="button"
-              accessibilityLabel="Play Ranked Spy"
-              style={({ pressed }) => [
-                styles.framedBanner,
-                styles.rankedBorder,
-                Shadows.card,
-                { opacity: isJoining ? 0.7 : pressed ? 0.94 : 1 },
-              ]}
-            >
-              <Image source={RANKED_BANNER_BG} style={styles.bannerImg} resizeMode="cover" />
-              <View style={styles.bannerTextWrap}>
-                <View style={styles.newPill}>
-                  <Text style={styles.newPillText}>STAKE {ECONOMY_CONFIG.rankedEntryFee}c</Text>
-                </View>
-                <Text style={styles.rankedTitle}>Ranked Spy</Text>
-                <Text style={styles.rankedSub}>
-                  Prize Pool {ECONOMY_CONFIG.rankedPrizePool} coins
-                </Text>
-              </View>
-            </Pressable>
-
-            {/* Two-Column Illustrated & Glossy Cards */}
-            <View style={styles.twoCol}>
-              {/* Wordless Spy Card (opens Stake Selector consistently instead of silently charging 5c) */}
-              <Pressable
-                onPress={onOpenModeSelect}
-                disabled={isJoining}
-                accessibilityRole="button"
-                accessibilityLabel="Play Wordless Spy"
-                style={({ pressed }) => [
-                  styles.halfCard,
-                  Shadows.card,
-                  { opacity: isJoining ? 0.7 : pressed ? 0.92 : 1 },
-                ]}
-              >
-                <Image source={WORDLESS_CARD_BG} style={styles.halfCardImg} resizeMode="cover" />
-                <View style={styles.halfCardText}>
-                  <Text style={styles.halfTitle}>Wordless{'\n'}Spy</Text>
-                  <Text style={styles.halfSub}>Spy gets no word</Text>
-                </View>
-              </Pressable>
-
-              {/* Earn Coins / Cosmetics Shop Card */}
-              <Pressable
-                onPress={() => openEconomy('coins')}
-                accessibilityRole="button"
-                accessibilityLabel="Watch ad streak for coins"
-                style={({ pressed }) => [
-                  styles.halfCard,
-                  styles.halfShopBorder,
-                  Shadows.card,
-                  { opacity: pressed ? 0.92 : 1 },
-                ]}
-              >
-                <LinearGradient
-                  colors={['#38BDF8', '#0284C7']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={StyleSheet.absoluteFill}
-                />
-                <View style={styles.shopIconBg}>
-                  <Ionicons name="videocam" size={30} color="#FDE047" />
-                </View>
-                <View style={styles.halfCardText}>
-                  <View style={styles.newPill}>
-                    <Text style={styles.newPillText}>3-AD STREAK</Text>
-                  </View>
-                  <Text style={styles.halfTitle}>Earn Coins</Text>
-                  <Text style={styles.halfSub}>Up to +65 Coins / streak</Text>
-                </View>
-              </Pressable>
-            </View>
 
             {/* Compact Two-Column Room Action Buttons */}
             <View style={styles.twoCol}>
@@ -952,6 +914,59 @@ const styles = StyleSheet.create({
     height: 92,
     borderColor: '#FCD34D',
     backgroundColor: '#D97706',
+  },
+  tavernBannerBorder: {
+    height: 120,
+    borderColor: '#F59E0B',
+    backgroundColor: '#2A1E17',
+  },
+  tavernCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingRight: Spacing.md,
+  },
+  tavernChip: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FDE047',
+    borderRadius: Radii.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginBottom: 4,
+  },
+  tavernChipText: {
+    color: '#451A03',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  tavernTitle: {
+    color: '#FFFBEB',
+    fontSize: 23,
+    fontWeight: '900',
+  },
+  tavernSub: {
+    color: '#FDE68A',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  tavernMiniCards: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingRight: 4,
+  },
+  miniCard: {
+    width: 34,
+    height: 48,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    borderColor: '#FFFBEB',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   bannerImg: {
     ...StyleSheet.absoluteFillObject,

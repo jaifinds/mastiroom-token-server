@@ -21,6 +21,7 @@ import type { AdConsentState, MicPermissionState } from '@/types';
 
 let bootstrapped = false;
 let productionActive = false;
+const driverInitErrors: Record<string, string> = {};
 
 function mapFirebaseUser(user: FirebaseAuthMod.User | null): FirebaseAuthUser | null {
   if (!user) return null;
@@ -738,7 +739,8 @@ export function bootstrapProductionDrivers(): boolean {
   try {
     firebase = buildFirebaseBundle();
   } catch (err) {
-    console.warn('[MastiRoom] Firebase driver init error:', err);
+    driverInitErrors.firebase = err instanceof Error ? err.message : String(err);
+    console.error('[Jokoo] Firebase driver init error:', err);
   }
 
   const googleIdTokenProvider = buildGoogleIdTokenProvider();
@@ -746,13 +748,15 @@ export function bootstrapProductionDrivers(): boolean {
   try {
     livekit = buildLiveKitDriver();
   } catch (err) {
-    console.warn('[MastiRoom] LiveKit driver init error:', err);
+    driverInitErrors.livekit = err instanceof Error ? err.message : String(err);
+    console.warn('[Jokoo] LiveKit driver init error:', err);
   }
 
   try {
     admob = buildAdMobDriver();
   } catch (err) {
-    console.warn('[MastiRoom] AdMob driver init error:', err);
+    driverInitErrors.admob = err instanceof Error ? err.message : String(err);
+    console.warn('[Jokoo] AdMob driver init error:', err);
   }
 
   registerProductionDrivers({ firebase, googleIdTokenProvider, livekit, admob });
@@ -762,4 +766,16 @@ export function bootstrapProductionDrivers(): boolean {
 
 export function isProductionModeActive(): boolean {
   return productionActive;
+}
+
+export function getProductionBootstrapStatus(): {
+  active: boolean;
+  useMock: boolean;
+  driverErrors: Record<string, string>;
+} {
+  return {
+    active: productionActive,
+    useMock: ENV_CONFIG.useMockServices,
+    driverErrors: { ...driverInitErrors },
+  };
 }

@@ -51,6 +51,20 @@ export function BannerAdSlot({ unitId, isTestMode }: BannerAdSlotProps) {
 
   const nativeAdMob = !loadFailed ? getNativeBannerModule() : null;
 
+  useEffect(() => {
+    if (
+      !loadFailed &&
+      !nativeAdMob &&
+      !ENV_CONFIG.useMockServices &&
+      process.env.NODE_ENV !== 'test'
+    ) {
+      services.ads.reportBannerStatus?.(
+        'error',
+        'Native BannerAd module unavailable in this build',
+      );
+    }
+  }, [loadFailed, nativeAdMob]);
+
   if (nativeAdMob) {
     const { BannerAd, BannerAdSize } = nativeAdMob;
     const canPersonalize = services.ads.getConsentState().canRequestPersonalizedAds;
