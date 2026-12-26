@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, BackHandler, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useDailyTasks, useFriends, useGameController, useHangoutRooms, useWallet } from '@/hooks';
 import { HangoutRoomScreen } from '@/screens/HangoutRoomScreen';
 import { HomeScreen } from '@/screens/HomeScreen';
@@ -110,6 +111,23 @@ function SpyVoiceApp() {
     walletState.wallet.equippedAvatarId,
     walletState.wallet.equippedBadgeId,
   );
+
+  // Handle Android hardware Back cleanly on hub/mode sub-screens
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (game.room || hangout.activeRoom) return false;
+      if (showModeSelect) {
+        setShowModeSelect(false);
+        return true;
+      }
+      if (showVoiceRoomsHub) {
+        setShowVoiceRoomsHub(false);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [game.room, hangout.activeRoom, showModeSelect, showVoiceRoomsHub]);
 
   const handleGuestLogin = useCallback(async (preferredName?: string) => {
     setAuthLoading(true);
@@ -299,6 +317,15 @@ function SpyVoiceApp() {
             void friendsState.removeFriend(id);
           }}
           onInviteFriend={handleInviteFriend}
+          onJoinFriendRoom={(code) => {
+            void game.leaveRoom().then(() => game.joinByCode(code));
+          }}
+          onToggleMic={() => {
+            void game.toggleMic();
+          }}
+          onToggleSpeaker={() => {
+            void game.toggleSpeaker();
+          }}
           onSendChat={game.sendRoomChat}
         />
       </>
@@ -592,8 +619,10 @@ function SpyVoiceApp() {
 
 export default function App() {
   return (
-    <SafeAreaProvider>
-      <SpyVoiceApp />
-    </SafeAreaProvider>
+    <ErrorBoundary>
+      <SafeAreaProvider>
+        <SpyVoiceApp />
+      </SafeAreaProvider>
+    </ErrorBoundary>
   );
 }

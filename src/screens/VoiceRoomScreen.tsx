@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BackHandler,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -88,6 +90,9 @@ interface VoiceRoomScreenProps {
   onAddFriend: (tagOrId: string) => void;
   onRemoveFriend: (friendId: string) => void;
   onInviteFriend: (friendId: string, roomCode: string) => void;
+  onJoinFriendRoom: (roomCode: string) => void;
+  onToggleMic: () => void;
+  onToggleSpeaker: () => void;
   onSendChat: (text: string) => { ok: boolean; errorMessage?: string };
 }
 
@@ -134,10 +139,14 @@ export function VoiceRoomScreen({
   onAddFriend,
   onRemoveFriend,
   onInviteFriend,
+  onJoinFriendRoom,
+  onToggleMic,
+  onToggleSpeaker,
   onSendChat,
 }: VoiceRoomScreenProps) {
   const [rulesVisible, setRulesVisible] = useState(false);
   const [friendsVisible, setFriendsVisible] = useState(false);
+  const [menuVisible, setMenuVisible] = useState(false);
   const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
   const [previewPlayer, setPreviewPlayer] = useState<RoomPlayer | null>(null);
   const [copied, setCopied] = useState(false);
@@ -195,12 +204,52 @@ export function VoiceRoomScreen({
   const actualExitPenalty = Math.min(coinBalance, ECONOMY_CONFIG.earlyExitPenaltyCoins);
 
   const handleMenuExitPress = () => {
+    setMenuVisible(false);
     if (isMidGameActive) {
       setLeaveConfirmVisible(true);
       return;
     }
     onLeaveRoom(false);
   };
+
+  const handleShareInvite = async () => {
+    setMenuVisible(false);
+    try {
+      await Share.share({
+        message: `Join my MastiRoom voice game! Room code: ${room.roomCode} (${room.isWordlessSpy ? 'Wordless Spy' : "Who's the Spy"}) — Dimag Lagao, Games Khelo!`,
+      });
+    } catch {
+      void handleCopyCode();
+    }
+  };
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (previewPlayer) {
+        setPreviewPlayer(null);
+        return true;
+      }
+      if (menuVisible) {
+        setMenuVisible(false);
+        return true;
+      }
+      if (rulesVisible) {
+        setRulesVisible(false);
+        return true;
+      }
+      if (friendsVisible) {
+        setFriendsVisible(false);
+        return true;
+      }
+      if (isMidGameActive) {
+        setLeaveConfirmVisible(true);
+        return true;
+      }
+      onLeaveRoom(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [friendsVisible, isMidGameActive, menuVisible, onLeaveRoom, previewPlayer, rulesVisible]);
 
   const localPlayer = room.players.find((p) => p.id === player.id);
   const canVoteOthers = room.phase === 'PLAYER_VOTE' && !(localPlayer?.hasVotedPlayer ?? false);
@@ -283,9 +332,9 @@ export function VoiceRoomScreen({
           {/* Top Bar: Menu | Hanging Screwed Plaque | Help & Players */}
           <View style={styles.topHeader}>
             <Pressable
-              onPress={handleMenuExitPress}
+              onPress={() => setMenuVisible(true)}
               accessibilityRole="button"
-              accessibilityLabel="Room menu and leave"
+              accessibilityLabel="Room menu"
               style={styles.headerIconBtn}
             >
               <Ionicons name="menu" size={24} color="#E0F2FE" />
@@ -373,15 +422,20 @@ export function VoiceRoomScreen({
             <View style={styles.centerStage}>
               {room.phase === 'LOBBY' ? (
                 <View style={styles.centerActions}>
+                  {room.players.length < room.minPlayers ? (
+                    <Text style={styles.waitingHint}>
+                      Waiting for {room.minPlayers - room.players.length} more ({room.players.length}/{room.minPlayers} min)
+                    </Text>
+                  ) : null}
+
                   <Pressable
                     onPress={() => {
-                      onClearFriendsFeedback();
-                      setFriendsVisible(true);
+                      void handleShareInvite();
                     }}
                     style={[styles.centerInviteBtn, Shadows.button]}
                   >
-                    <Ionicons name="person-add" size={16} color="#FFFFFF" />
-                    <Text style={styles.centerBtnText}>Invite</Text>
+                    <Ionicons name="share-social" size={16} color="#FFFFFF" />
+                    <Text style={styles.centerBtnText}>Share Invite</Text>
                   </Pressable>
 
                   <Pressable
@@ -475,8 +529,48 @@ export function VoiceRoomScreen({
             </View>
           ) : null}
 
-          {/* Bottom Quick Chatbox + Emoji Toggle */}
+          {/* Bottom Quick Chatbox + Mic/Speaker & Emoji Toggles */}
           <View style={styles.chatBar}>
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onToggleMic();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={voice.isMicEnabled ? 'Mute microphone' : 'Unmute microphone'}
+              style={[
+                styles.miniAudioBtn,
+                { backgroundColor: voice.isMicEnabled ? '#16A34A' : '#DC2626' },
+              ]}
+            >
+              <Ionicons
+                name={voice.isMicEnabled ? 'mic' : 'mic-off'}
+                size={16}
+                color="#FFFFFF"
+              />
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onToggleSpeaker();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={voice.isSpeakerEnabled ? 'Mute speaker' : 'Unmute speaker'}
+              style={[
+                styles.miniAudioBtn,
+                {
+                  backgroundColor: voice.isSpeakerEnabled
+                    ? 'rgba(14,165,233,0.72)'
+                    : '#DC2626',
+                },
+              ]}
+            >
+              <Ionicons
+                name={voice.isSpeakerEnabled ? 'volume-high' : 'volume-mute'}
+                size={16}
+                color="#FFFFFF"
+              />
+            </Pressable>
             <Pressable
               onPress={() => setEmojiPickerOpen((v) => !v)}
               accessibilityRole="button"
@@ -600,9 +694,46 @@ export function VoiceRoomScreen({
         <PlayerPreviewModal
           visible={previewPlayer !== null}
           player={previewPlayer}
+          viewerUid={player.id}
+          reportContext="game_room"
+          roomCode={room.roomCode}
           localXp={previewPlayer?.id === player.id ? player.xp : undefined}
           onClose={() => setPreviewPlayer(null)}
         />
+
+        {/* Room Quick Menu Drawer (Share, Copy, Mic, Speaker, Rules, Leave) */}
+        <Modal
+          visible={menuVisible}
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+        >
+          <Pressable style={styles.exitBackdrop} onPress={() => setMenuVisible(false)}>
+            <Pressable style={[styles.menuCard, Shadows.hero]} onPress={(e) => e.stopPropagation()}>
+              <Text style={styles.menuTitle}>Room {room.roomCode}</Text>
+              <Pressable onPress={() => { void handleShareInvite(); }} style={styles.menuItem}>
+                <Ionicons name="share-social-outline" size={19} color="#BAE6FD" />
+                <Text style={styles.menuItemText}>Share Room Invite</Text>
+              </Pressable>
+              <Pressable onPress={() => { setMenuVisible(false); void handleCopyCode(); }} style={styles.menuItem}>
+                <Ionicons name="copy-outline" size={19} color="#BAE6FD" />
+                <Text style={styles.menuItemText}>Copy Room Code</Text>
+              </Pressable>
+              <Pressable onPress={() => { setMenuVisible(false); setRulesVisible(true); }} style={styles.menuItem}>
+                <Ionicons name="book-outline" size={19} color="#BAE6FD" />
+                <Text style={styles.menuItemText}>How to Play</Text>
+              </Pressable>
+              <Pressable onPress={handleMenuExitPress} style={[styles.menuItem, styles.menuItemDanger]}>
+                <Ionicons name="exit-outline" size={19} color="#FCA5A5" />
+                <Text style={[styles.menuItemText, { color: '#FECACA' }]}>
+                  {isMidGameActive && actualExitPenalty > 0
+                    ? `Leave Match (-${actualExitPenalty}c)`
+                    : 'Leave Room'}
+                </Text>
+              </Pressable>
+            </Pressable>
+          </Pressable>
+        </Modal>
 
         <FriendsModal
           visible={friendsVisible}
@@ -615,7 +746,10 @@ export function VoiceRoomScreen({
           onAddFriend={onAddFriend}
           onRemoveFriend={onRemoveFriend}
           onInviteFriend={onInviteFriend}
-          onJoinFriendRoom={() => setFriendsVisible(false)}
+          onJoinFriendRoom={(code) => {
+            setFriendsVisible(false);
+            onJoinFriendRoom(code);
+          }}
         />
       </SafeAreaView>
     </LinearGradient>
@@ -847,12 +981,61 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   emojiTrigger: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  miniAudioBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  waitingHint: {
+    color: '#FEF08A',
+    fontSize: 10.5,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  menuCard: {
+    backgroundColor: '#103582',
+    borderRadius: Radii.xl,
+    borderWidth: 2,
+    borderColor: 'rgba(147,197,253,0.45)',
+    padding: Spacing.lg,
+    gap: Spacing.xs + 2,
+  },
+  menuTitle: {
+    color: '#FEF08A',
+    fontSize: 18,
+    fontWeight: '900',
+    textAlign: 'center',
+    marginBottom: 4,
+    fontVariant: ['tabular-nums'],
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minHeight: 46,
+    borderRadius: Radii.md,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    paddingHorizontal: Spacing.md,
+  },
+  menuItemDanger: {
+    backgroundColor: 'rgba(239,68,68,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(252,165,165,0.4)',
+    marginTop: 4,
+  },
+  menuItemText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
   },
   chatInput: {
     flex: 1,

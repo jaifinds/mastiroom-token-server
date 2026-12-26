@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -248,6 +249,33 @@ export function LoginScreen({
                   />
                 </View>
               ) : null}
+
+              {/* Play Store Required Legal Links */}
+              <Text style={[Typography.micro, styles.legalText]}>
+                By continuing, you agree to MastiRoom&apos;s{' '}
+                <Text
+                  style={styles.legalLink}
+                  onPress={() => {
+                    void Linking.openURL('https://hackathon-2026-dec.web.app/terms.html').catch(
+                      () => undefined,
+                    );
+                  }}
+                >
+                  Terms of Service
+                </Text>{' '}
+                &amp;{' '}
+                <Text
+                  style={styles.legalLink}
+                  onPress={() => {
+                    void Linking.openURL('https://hackathon-2026-dec.web.app/privacy.html').catch(
+                      () => undefined,
+                    );
+                  }}
+                >
+                  Privacy Policy
+                </Text>
+                .
+              </Text>
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -436,5 +464,16 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+  },
+  legalText: {
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 16,
+    marginTop: 2,
+  },
+  legalLink: {
+    color: '#1D4ED8',
+    fontWeight: '800',
+    textDecorationLine: 'underline',
   },
 });

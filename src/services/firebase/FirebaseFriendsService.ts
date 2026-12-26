@@ -183,11 +183,20 @@ export class FirebaseFriendsService implements FriendsService {
     }
     const updated: FriendEntry = { ...target, invitedRoomCode: roomCode };
     if (this.uid) {
-      await this.firestore.setDoc(
-        `users_private/${this.uid}/friends/${friendId}`,
-        { invitedRoomCode: roomCode },
-        true,
-      );
+      const inviteId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      await Promise.allSettled([
+        this.firestore.setDoc(
+          `users_private/${this.uid}/friends/${friendId}`,
+          { invitedRoomCode: roomCode },
+          true,
+        ),
+        // Deliver real invite into recipient's inbox subcollection (matches firestore.rules)
+        this.firestore.setDoc(`users_private/${friendId}/invites/${inviteId}`, {
+          fromUid: this.uid,
+          roomCode,
+          createdAt: Date.now(),
+        }),
+      ]);
     }
     this.friends = this.friends.map((f) => (f.id === friendId ? updated : f));
     this.emit();

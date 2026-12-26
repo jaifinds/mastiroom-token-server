@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BackHandler,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -17,6 +18,7 @@ import { AvatarBadge, BannerAdSlot } from '@/components/ui';
 import { PlayerPreviewModal } from '@/components/modals';
 import { useKeyboardHeight } from '@/hooks';
 import { INPUT_LIMITS } from '@/security';
+import { isUserBlocked } from '@/services/firebase';
 import { services } from '@/services/ServiceContainer';
 import { Radii, Spacing } from '@/theme';
 import {
@@ -92,6 +94,18 @@ export function HangoutRoomScreen({
   useEffect(() => {
     chatScrollRef.current?.scrollToEnd({ animated: true });
   }, [room.messages.length]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (previewUser) {
+        setPreviewUser(null);
+        return true;
+      }
+      onLeave();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onLeave, previewUser]);
 
   const seats = Array.from({ length: room.maxSeats }, (_, idx) =>
     room.participants.find((p) => p.seatIndex === idx) ?? null,
@@ -231,12 +245,14 @@ export function HangoutRoomScreen({
               {room.messages.length === 0 ? (
                 <Text style={styles.chatEmpty}>Say hi to start chatting!</Text>
               ) : (
-                room.messages.map((m) => (
-                  <Text key={m.id} style={styles.chatLine}>
-                    <Text style={styles.chatSender}>{m.senderName}: </Text>
-                    {m.text}
-                  </Text>
-                ))
+                room.messages
+                  .filter((m) => !isUserBlocked(m.senderId))
+                  .map((m) => (
+                    <Text key={m.id} style={styles.chatLine}>
+                      <Text style={styles.chatSender}>{m.senderName}: </Text>
+                      {m.text}
+                    </Text>
+                  ))
               )}
             </ScrollView>
           </View>
@@ -333,6 +349,9 @@ export function HangoutRoomScreen({
         <PlayerPreviewModal
           visible={previewUser !== null}
           player={previewUser ? toPreviewPlayer(previewUser) : null}
+          viewerUid={player.id}
+          reportContext="hangout_room"
+          roomCode={room.roomId}
           localXp={previewUser?.id === player.id ? player.xp : undefined}
           onClose={() => setPreviewUser(null)}
         />

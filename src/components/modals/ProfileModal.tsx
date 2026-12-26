@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -41,7 +42,7 @@ export function ProfileModal({
   ownedAvatarIds,
   onClose,
   onSave,
-  onPickImageHook,
+  onPickImageHook: _onPickImageHook,
   onDeleteAccount,
   onSignOut,
 }: ProfileModalProps) {
@@ -106,9 +107,18 @@ export function ProfileModal({
     }
   };
 
-  const handleImageHook = async () => {
-    const res = await onPickImageHook();
-    setFeedback({ kind: res.ok ? 'success' : 'info', message: res.message });
+  const handleOpenLegal = (path: 'privacy.html' | 'terms.html' | 'delete-account.html') => {
+    void Linking.openURL(`https://hackathon-2026-dec.web.app/${path}`).catch(() => undefined);
+  };
+
+  const handleAdjustDobYear = (delta: number) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob.trim() || DEFAULT_DOB);
+    const y = match ? Number(match[1]) : 2000;
+    const m = match ? match[2] : '01';
+    const d = match ? match[3] : '01';
+    const maxYear = new Date().getFullYear() - 5;
+    const nextY = Math.min(maxYear, Math.max(1940, y + delta));
+    setDob(`${nextY}-${m}-${d}`);
   };
 
   const handleCopyTag = async () => {
@@ -200,13 +210,7 @@ export function ProfileModal({
             </Text>
 
             <View style={styles.field}>
-              <View style={styles.dpHeader}>
-                <Text style={[Typography.caption, styles.label]}>Display Picture (DP)</Text>
-                <Pressable onPress={handleImageHook} style={styles.uploadBtn}>
-                  <Ionicons name="camera-outline" size={14} color={Colors.primaryDark} />
-                  <Text style={[Typography.micro, styles.uploadText]}>Upload Photo</Text>
-                </Pressable>
-              </View>
+              <Text style={[Typography.caption, styles.label]}>Avatar (DP)</Text>
               <View style={styles.avatarRow}>
                 {avatarOptions.map((item) => (
                   <Pressable
@@ -254,6 +258,20 @@ export function ProfileModal({
                 keyboardType="numbers-and-punctuation"
                 style={styles.input}
               />
+              <View style={styles.dobSteppers}>
+                {[-10, -1, 1, 10].map((delta) => (
+                  <Pressable
+                    key={delta}
+                    onPress={() => handleAdjustDobYear(delta)}
+                    accessibilityRole="button"
+                    style={styles.dobChip}
+                  >
+                    <Text style={[Typography.micro, styles.dobChipText]}>
+                      {delta > 0 ? `+${delta}y` : `${delta}y`}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
             </View>
 
             <View style={styles.field}>
@@ -308,6 +326,19 @@ export function ProfileModal({
                 onSignOut();
               }}
             />
+
+            {/* Legal & Privacy Links */}
+            <View style={styles.legalLinksRow}>
+              <Pressable onPress={() => handleOpenLegal('privacy.html')} style={styles.legalPill}>
+                <Text style={styles.legalPillText}>Privacy</Text>
+              </Pressable>
+              <Pressable onPress={() => handleOpenLegal('terms.html')} style={styles.legalPill}>
+                <Text style={styles.legalPillText}>Terms</Text>
+              </Pressable>
+              <Pressable onPress={() => handleOpenLegal('delete-account.html')} style={styles.legalPill}>
+                <Text style={styles.legalPillText}>Web Deletion</Text>
+              </Pressable>
+            </View>
 
             {/* Play Store Required In-App Account Deletion */}
             <Pressable
@@ -432,6 +463,24 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   uploadText: { color: Colors.primaryDark },
+  dobSteppers: { flexDirection: 'row', gap: 6 },
+  dobChip: {
+    flex: 1,
+    minHeight: 32,
+    borderRadius: Radii.pill,
+    backgroundColor: Colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dobChipText: { color: Colors.primaryDark, fontVariant: ['tabular-nums'] },
+  legalLinksRow: { flexDirection: 'row', gap: 6, justifyContent: 'center' },
+  legalPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radii.pill,
+    backgroundColor: Colors.surfaceMuted,
+  },
+  legalPillText: { color: Colors.textSecondary, fontSize: 11, fontWeight: '700' },
   label: { color: Colors.textSecondary },
   avatarRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   avatarChoice: {

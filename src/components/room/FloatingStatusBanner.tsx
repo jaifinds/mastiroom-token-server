@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -33,6 +33,7 @@ export function FloatingStatusBanner({
   copied = false,
   onCopyCode,
 }: FloatingStatusBannerProps) {
+  const [wordHidden, setWordHidden] = useState(false);
   const category = activeCategory ? CATEGORY_BY_ID[activeCategory] : null;
   const showWord =
     privateState &&
@@ -86,9 +87,28 @@ export function FloatingStatusBanner({
                   Category: {category.emoji} {category.label}
                 </Text>
               ) : null}
-              <Text style={styles.wordText} numberOfLines={1}>
-                My word: <Text style={styles.wordStrong}>{privateState.assignedWord ?? 'BLANK (No Word)'}</Text>
-              </Text>
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  setWordHidden((v) => !v);
+                }}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={wordHidden ? 'Reveal secret word' : 'Hide secret word'}
+                style={styles.wordToggle}
+              >
+                <Text style={styles.wordText} numberOfLines={1}>
+                  My word:{' '}
+                  <Text style={styles.wordStrong}>
+                    {wordHidden ? '••••••' : (privateState.assignedWord ?? 'BLANK (No Word)')}
+                  </Text>
+                </Text>
+                <Ionicons
+                  name={wordHidden ? 'eye-outline' : 'eye-off-outline'}
+                  size={13}
+                  color="#DBEAFE"
+                />
+              </Pressable>
             </View>
           ) : (
             <Text style={styles.statusText} numberOfLines={1}>
@@ -187,6 +207,11 @@ const styles = StyleSheet.create({
     color: '#E0F2FE',
     fontSize: 12,
     fontWeight: '800',
+  },
+  wordToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
   wordText: {
     color: '#BAE6FD',

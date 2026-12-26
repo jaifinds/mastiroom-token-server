@@ -363,7 +363,7 @@ export function useGameController(
         attachRoomSubscriptions(created.roomId);
         refreshActiveRooms();
         await services.voice.connect(
-          created.roomId,
+          created.roomCode,
           player.id,
           created.players.map((p) => p.id),
         );
@@ -402,10 +402,30 @@ export function useGameController(
         if (!result.ok) {
           return { ok: false, error: result.error };
         }
+        // Charge the room's entry fee on join-by-code too (closes free-Ranked-entry exploit)
+        const joinFee = result.state.entryFee > 0 ? result.state.entryFee : 0;
+        if (joinFee > 0) {
+          if (services.economy.getWallet().balance < joinFee) {
+            await services.room.leaveRoom(result.state.roomId, player.id);
+            const msg = `You need ${joinFee} coins to join room ${result.state.roomCode}. Watch an ad to earn coins!`;
+            setErrorMessage(msg);
+            return { ok: false, error: msg };
+          }
+          const feeRes = await services.economy.deductRankedEntryFee(
+            `${result.state.roomId}:join:${player.id}`,
+            joinFee,
+          );
+          if (!feeRes.ok) {
+            await services.room.leaveRoom(result.state.roomId, player.id);
+            const msg = feeRes.errorMessage ?? `Need ${joinFee} coins to join.`;
+            setErrorMessage(msg);
+            return { ok: false, error: msg };
+          }
+        }
         attachRoomSubscriptions(result.state.roomId);
         refreshActiveRooms();
         await services.voice.connect(
-          result.state.roomId,
+          result.state.roomCode,
           player.id,
           result.state.players.map((p) => p.id),
         );
@@ -765,6 +785,7 @@ export function useGameController(
         activeRoomIdRef.current,
         'chat',
         `${player.displayName}: ${sanitized.value}`,
+        player.id,
       );
       return { ok: true };
     },

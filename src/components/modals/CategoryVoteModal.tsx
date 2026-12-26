@@ -36,11 +36,11 @@ export function CategoryVoteModal({
   selectedCategory,
   onSelectCategory,
 }: CategoryVoteModalProps) {
-  const [draftOption, setDraftOption] = useState<PickerOptionId>('food');
+  const [draftOption, setDraftOption] = useState<PickerOptionId>('random');
 
   useEffect(() => {
     if (visible && !selectedCategory) {
-      setDraftOption('food');
+      setDraftOption('random');
     }
   }, [selectedCategory, visible]);
 

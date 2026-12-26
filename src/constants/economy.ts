@@ -115,7 +115,7 @@ export const COSMETIC_CATALOG: readonly CosmeticItem[] = [
     symbol: '🎙️',
     accentColor: '#1976F5',
     price: 0,
-    description: 'Default SpyVoice speaker pin.',
+    description: 'Default MastiRoom speaker pin.',
   },
   {
     id: 'bd-crown',

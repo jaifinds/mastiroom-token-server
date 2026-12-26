@@ -14,6 +14,22 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == '8pgbu7dmhJcAZV8EIskTK9Sgvin2';
     }
 
+    function isSafeWalletWrite() {
+      return !('wallet' in request.resource.data)
+        || (
+          request.resource.data.wallet is map
+          && request.resource.data.wallet.balance is number
+          && request.resource.data.wallet.balance >= 0
+          && request.resource.data.wallet.balance <= 100000
+        );
+    }
+
+    function isSafePublicStats() {
+      return (!('xp' in request.resource.data) || (request.resource.data.xp is number && request.resource.data.xp >= 0))
+        && (!('level' in request.resource.data) || (request.resource.data.level is number && request.resource.data.level >= 1 && request.resource.data.level <= 200))
+        && (!('rankPoints' in request.resource.data) || (request.resource.data.rankPoints is number && request.resource.data.rankPoints >= 0));
+    }
+
     // --- Public player profile (NO exact DOB, email, phone, or auth tokens!) ---
     match /public_profiles/{uid} {
       allow read: if isSignedIn();
@@ -24,18 +40,56 @@ service cloud.firestore {
         && !('authToken' in request.resource.data)
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() >= 2
-        && request.resource.data.displayName.size() <= 16;
+        && request.resource.data.displayName.size() <= 16
+        && isSafePublicStats();
       allow delete: if isOwner(uid);
     }
 
     // --- Private user document (exact DOB, email, phone, wallet metadata) ---
+    // NOTE: For full server-side anti-cheat on Blaze/Vercel Admin SDK, move wallet
+    // writes behind authenticated backend endpoints and restrict wallet updates to Admin only.
     match /users_private/{uid} {
-      allow read, write, delete: if isOwner(uid);
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid) && isSafeWalletWrite();
+      allow delete: if isOwner(uid);
+
+      // Friends list (owner-only)
+      match /friends/{friendId} {
+        allow read, write, delete: if isOwner(uid);
+      }
+
+      // Blocked users (owner-only, Play Store UGC safety)
+      match /blocked/{blockedUid} {
+        allow read, write, delete: if isOwner(uid);
+      }
+
+      // Persisted daily task counters & claims (owner-only)
+      match /daily_state/{dateKey} {
+        allow read, write, delete: if isOwner(uid);
+      }
+
+      // Incoming room invites sent by another signed-in player
+      match /invites/{inviteId} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isSignedIn()
+          && request.resource.data.fromUid == request.auth.uid
+          && request.resource.data.roomCode is string
+          && request.resource.data.roomCode.size() >= 4
+          && request.resource.data.roomCode.size() <= 6;
+        allow update: if false;
+      }
     }
 
-    // --- User friends list (owner-only) ---
-    match /users_private/{uid}/friends/{friendId} {
-      allow read, write, delete: if isOwner(uid);
+    // --- UGC Abuse & Safety Reports (Play Store Mandatory) ---
+    match /reports/{reportId} {
+      allow create: if isSignedIn()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.targetId is string
+        && request.resource.data.targetId.size() >= 2
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() >= 3
+        && request.resource.data.reason.size() <= 240;
+      allow read, update, delete: if isAdmin();
     }
 
     // --- Submitted custom word pairs: everyone signed in can submit to pending_review ---
@@ -70,9 +124,23 @@ service cloud.firestore {
           || request.time.toMillis() >= resource.data.turnState.turnDeadlineMs;
       }
 
+      function immutableRoomConfigPreserved() {
+        return request.resource.data.roomCode == resource.data.roomCode
+          && request.resource.data.mode == resource.data.mode
+          && request.resource.data.entryFee == resource.data.entryFee
+          && request.resource.data.prizePool == resource.data.prizePool;
+      }
+
+      function canJoinOrMutateRoom() {
+        return resource.data.phase == 'LOBBY'
+          || request.auth.uid == resource.data.ownerPlayerId
+          || request.resource.data.players is list;
+      }
+
       allow read: if isSignedIn();
       allow create: if isSignedIn()
         && request.resource.data.ownerPlayerId == request.auth.uid
+        && request.resource.data.phase == 'LOBBY'
         && !('spyPlayerId' in request.resource.data)
         && !('civilianWord' in request.resource.data)
         && !('spyWord' in request.resource.data);
@@ -80,6 +148,8 @@ service cloud.firestore {
         && !('spyPlayerId' in request.resource.data)
         && !('civilianWord' in request.resource.data)
         && !('spyWord' in request.resource.data)
+        && immutableRoomConfigPreserved()
+        && canJoinOrMutateRoom()
         && isTurnChangeValid();
       allow delete: if isSignedIn() && resource.data.ownerPlayerId == request.auth.uid;
 
@@ -106,6 +176,7 @@ service cloud.firestore {
         && !('civilianWord' in request.resource.data)
         && !('spyWord' in request.resource.data);
       allow update: if isSignedIn()
+        && request.resource.data.title == resource.data.title
         && !('spyPlayerId' in request.resource.data)
         && !('civilianWord' in request.resource.data)
         && !('spyWord' in request.resource.data);

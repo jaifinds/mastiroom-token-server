@@ -10,12 +10,12 @@ interface RulesModalProps {
 }
 
 const RULES = [
-  '1. Six players join a live voice room and tap Ready.',
-  '2. Everyone gets 7 seconds to vote for a category (Food, Life, Nature, Entertainment, or Desi Culture).',
-  '3. Five Civilians share one secret word. One Spy receives a closely related decoy word—and is NOT told they are the Spy!',
-  '4. Take turns giving short voice clues without saying your word directly.',
-  '5. In the Vote phase, tap your suspect and press Confirm Vote.',
-  '6. Catch the Spy to win coins! If the Spy survives or the vote ties, the Spy wins.',
+  '1. 3 to 6 players join a live voice room and tap Ready. Matches auto-start shortly after everyone is ready.',
+  '2. Everyone gets up to 6 seconds to vote for a category (Food, Life, Nature, Entertainment, Desi Culture, or Random).',
+  '3. In Who’s the Spy, Civilians share one word and the Spy gets a related word—blind! In Wordless Spy, the Spy receives BLANK (no word).',
+  '4. Speak one by one in random turn order without saying your secret word (chat also blocks leaking your own word!).',
+  '5. After all speaking turns finish, voting starts automatically. Tap your suspect’s DP and press Confirm Vote.',
+  '6. Winners earn 2× coins; losing earns 0 coins. Leaving mid-game deducts an early-exit penalty.',
 ];
 
 export function RulesModal({ visible, onClose }: RulesModalProps) {

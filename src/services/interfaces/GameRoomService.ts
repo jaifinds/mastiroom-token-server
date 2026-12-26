@@ -38,6 +38,7 @@ export interface GameRoomService {
     roomId: string,
     kind: RoomPublicState['eventLog'][number]['kind'],
     message: string,
+    senderId?: string,
   ): void;
   updateRoomInternal(
     roomId: string,

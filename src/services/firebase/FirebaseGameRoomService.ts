@@ -139,6 +139,12 @@ export class FirebaseGameRoomService implements GameRoomService {
     const players: RoomPlayer[] = Array.isArray(remote.players) ? [...remote.players] : [];
 
     if (!alreadyIn) {
+      if (remote.phase !== 'LOBBY') {
+        return {
+          ok: false,
+          error: `Room ${normalized} already started a match. Try joining another room!`,
+        };
+      }
       if (players.length >= (remote.maxPlayers ?? 6)) {
         return { ok: false, error: `Room ${normalized} is already full (6/6).` };
       }
@@ -338,6 +344,7 @@ export class FirebaseGameRoomService implements GameRoomService {
     roomId: string,
     kind: RoomPublicState['eventLog'][number]['kind'],
     message: string,
+    senderId?: string,
   ): void {
     const localRoom = this.delegate.getRoomState(roomId);
     if (!localRoom && this.remoteRooms.has(roomId)) {
@@ -358,10 +365,12 @@ export class FirebaseGameRoomService implements GameRoomService {
       this.delegate.appendLog(roomId, kind, message);
     }
     if (kind === 'chat') {
+      const resolvedSenderId = senderId || this.getRoomState(roomId)?.ownerPlayerId || '';
+      if (!resolvedSenderId) return;
       const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       void this.firestore
         .setDoc(`rooms/${roomId}/messages/${msgId}`, {
-          senderId: this.getRoomState(roomId)?.ownerPlayerId ?? 'unknown',
+          senderId: resolvedSenderId,
           text: message.slice(0, 120),
           createdAt: Date.now(),
         })

@@ -1,8 +1,23 @@
 import { ENV_CONFIG } from '@/config';
-import { sanitizeRoomCode } from '@/security';
 import type { VoiceRoomService, VoiceStateListener } from '@/services/interfaces';
 import type { MicPermissionState, VoiceRoomState } from '@/types';
 import type { LiveKitClientDriver, LiveKitFetchFn, LiveKitTokenResponse } from './livekitTypes';
+
+/**
+ * Preserves unique LiveKit room names (4–32 chars, A-Z/0-9/_/-) matching api/livekit-token.js,
+ * preventing distinct hangout/game room IDs (e.g. `room-1798249-a1`) from colliding to 6 chars.
+ */
+function sanitizeLiveKitRoomName(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 32);
+  if (cleaned.length < 4) {
+    throw new Error('Room name must be at least 4 alphanumeric characters.');
+  }
+  return cleaned;
+}
 
 /**
  * Production-ready LiveKit audio-only VoiceRoomService adapter.
@@ -60,14 +75,18 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
     }
   }
 
-  private async fetchRoomToken(roomCode: string, localPlayerId: string): Promise<LiveKitTokenResponse> {
+  private async fetchRoomToken(roomKey: string, localPlayerId: string): Promise<LiveKitTokenResponse> {
     if (!this.tokenEndpoint || !this.fetchFn) {
       throw new Error('LiveKit token endpoint is not configured.');
     }
 
-    const sanitizedRoom = sanitizeRoomCode(roomCode);
-    if (!sanitizedRoom.ok) {
-      throw new Error(sanitizedRoom.reason ?? 'Invalid room code.');
+    const sanitizedRoom = sanitizeLiveKitRoomName(roomKey);
+    const identity = localPlayerId
+      .trim()
+      .replace(/[^a-zA-Z0-9_.:-]/g, '')
+      .slice(0, 64);
+    if (identity.length < 2) {
+      throw new Error('Player identity is invalid for live voice.');
     }
 
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -82,9 +101,10 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        roomName: sanitizedRoom.value,
-        participantIdentity: localPlayerId,
-        participantName: localPlayerId,
+        roomName: sanitizedRoom,
+        identity,
+        participantIdentity: identity,
+        participantName: identity,
         canPublish: true,
       }),
     });
@@ -112,8 +132,9 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
     }
 
     const payload = (await res.json()) as Partial<LiveKitTokenResponse>;
-    if (!payload.token || typeof payload.token !== 'string') {
-      throw new Error('Token server returned an invalid token payload.');
+    const token = typeof payload.token === 'string' ? payload.token.trim() : '';
+    if (!token || token.split('.').length !== 3) {
+      throw new Error('Token server returned an invalid JWT token payload.');
     }
 
     const resolvedUrl =
@@ -123,8 +144,12 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
           ? payload.serverUrl.trim()
           : this.serverUrl;
 
+    if (!/^wss?:\/\/.+/i.test(resolvedUrl)) {
+      throw new Error('Token server returned an invalid LiveKit WebSocket URL (must start with wss://).');
+    }
+
     return {
-      token: payload.token,
+      token,
       url: resolvedUrl,
       serverUrl: resolvedUrl,
       roomName: payload.roomName,
@@ -242,16 +267,18 @@ export class LiveKitVoiceRoomService implements VoiceRoomService {
       return this.getState();
     } catch (err) {
       if (this.strictProduction) {
+        const rawMsg =
+          err instanceof Error ? err.message : 'Unable to connect to live voice server.';
+        const friendlyMsg = /invalid token/i.test(rawMsg)
+          ? 'Voice connection rejected: invalid LiveKit token. Verify LIVEKIT_API_KEY, LIVEKIT_API_SECRET, and LIVEKIT_URL match your LiveKit Cloud project in Vercel.'
+          : rawMsg;
         this.usingFallback = false;
         this.state = {
           ...this.state,
           connectionState: 'error',
           isMicEnabled: false,
           audioLevel: 0,
-          errorMessage:
-            err instanceof Error
-              ? err.message
-              : 'Unable to connect to live voice server.',
+          errorMessage: friendlyMsg,
         };
         this.emit();
         return this.getState();

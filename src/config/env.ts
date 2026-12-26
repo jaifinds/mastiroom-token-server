@@ -52,8 +52,23 @@ export interface SpyVoiceEnvConfig {
   };
 }
 
+const AD_UNIT_ID_REGEX = /^ca-app-pub-\d{16}\/\d{10}$/;
+const AD_APP_ID_REGEX = /^ca-app-pub-\d{16}~\d{10}$/;
+
 function cleanEnv(value: string | undefined, fallback = ''): string {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : fallback;
+}
+
+function cleanAdUnitId(value: string | undefined, fallback: string): string {
+  const candidate = cleanEnv(value, '');
+  if (!candidate) return fallback;
+  return AD_UNIT_ID_REGEX.test(candidate) ? candidate : fallback;
+}
+
+function cleanAdAppId(value: string | undefined, fallback: string): string {
+  const candidate = cleanEnv(value, '');
+  if (!candidate) return fallback;
+  return AD_APP_ID_REGEX.test(candidate) ? candidate : fallback;
 }
 
 export function isDevRuntime(): boolean {
@@ -67,15 +82,16 @@ export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
   const devMode = forceDev ?? isDevRuntime();
 
   // Static process.env.EXPO_PUBLIC_* accesses allow Expo/Metro to inline values at build time.
-  const prodBanner = cleanEnv(
+  // Rejects blank or malformed unit IDs (e.g. App ID with "~" pasted into a Unit ID slot).
+  const prodBanner = cleanAdUnitId(
     process.env.EXPO_PUBLIC_ADMOB_BANNER_UNIT_ID,
     PRODUCTION_ADMOB_DEFAULTS.bannerUnitId,
   );
-  const prodRewarded = cleanEnv(
+  const prodRewarded = cleanAdUnitId(
     process.env.EXPO_PUBLIC_ADMOB_REWARDED_UNIT_ID,
     PRODUCTION_ADMOB_DEFAULTS.rewardedUnitId,
   );
-  const prodInterstitial = cleanEnv(
+  const prodInterstitial = cleanAdUnitId(
     process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_UNIT_ID,
     OFFICIAL_GOOGLE_TEST_AD_UNITS.interstitial,
   );
@@ -134,7 +150,7 @@ export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
       tokenEndpoint: cleanEnv(process.env.EXPO_PUBLIC_LIVEKIT_TOKEN_ENDPOINT),
     },
     admob: {
-      androidAppId: cleanEnv(
+      androidAppId: cleanAdAppId(
         process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID,
         PRODUCTION_ADMOB_DEFAULTS.androidAppId,
       ),

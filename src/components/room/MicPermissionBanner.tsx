@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Radii, Spacing, TouchTarget, Typography } from '@/theme';
 import type { MicPermissionState } from '@/types';
@@ -36,6 +36,17 @@ export function MicPermissionBanner({
           style={styles.retryBtn}
         >
           <Text style={[Typography.micro, styles.retryText]}>ALLOW</Text>
+        </Pressable>
+      ) : permission === 'blocked' ? (
+        <Pressable
+          onPress={() => {
+            void Linking.openSettings().catch(() => undefined);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Open Android app settings for microphone"
+          style={styles.retryBtn}
+        >
+          <Text style={[Typography.micro, styles.retryText]}>SETTINGS</Text>
         </Pressable>
       ) : null}
     </View>

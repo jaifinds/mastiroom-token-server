@@ -146,7 +146,7 @@ export function HomeScreen({
   onRefreshActiveRooms,
   onOpenModeSelect,
   onOpenVoiceRoomsHub,
-  onQuickPlay,
+  onQuickPlay: _onQuickPlay,
   onRankedPlay,
   onCreateCustomRoom,
   onJoinByCode,
@@ -411,9 +411,9 @@ export function HomeScreen({
 
             {/* Two-Column Illustrated & Glossy Cards */}
             <View style={styles.twoCol}>
-              {/* Wordless Spy Card */}
+              {/* Wordless Spy Card (opens Stake Selector consistently instead of silently charging 5c) */}
               <Pressable
-                onPress={() => onQuickPlay(true)}
+                onPress={onOpenModeSelect}
                 disabled={isJoining}
                 accessibilityRole="button"
                 accessibilityLabel="Play Wordless Spy"

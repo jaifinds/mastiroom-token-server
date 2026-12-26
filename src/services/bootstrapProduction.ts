@@ -273,7 +273,7 @@ function buildLiveKitDriver(): LiveKitClientDriver {
   };
 }
 
-function formatAdSdkError(err: unknown): string {
+function formatAdSdkError(err: unknown, adUnitId?: string): string {
   if (err && typeof err === 'object') {
     const rec = err as { code?: unknown; message?: unknown; userInfo?: { code?: unknown; message?: unknown } };
     const rawCode =
@@ -302,7 +302,9 @@ function formatAdSdkError(err: unknown): string {
       return `No ad fill from AdMob right now (${rawCode || 'no-fill'}). Tap Retry shortly.`;
     }
     if (code.includes('invalid-request') || code.includes('app-id')) {
-      return `Ad unit/App ID configuration error (${rawCode}). Check AdMob settings.`;
+      const unitHint = adUnitId ? ` [unit: ${adUnitId}]` : '';
+      const detail = rawMsg ? ` ${rawMsg}` : '';
+      return `AdMob rejected request (${rawCode}).${detail}${unitHint} Verify the unit is Rewarded format in AdMob Console and linked to com.spyvoice.app.`;
     }
     if (code.includes('internal-error')) {
       return `AdMob internal error (${rawCode}). Tap Retry in a few seconds.`;
@@ -405,7 +407,7 @@ function buildAdMobDriver(): AdMobClientDriver {
       );
       localUnsubs.push(
         candidate.addAdEventListener(admob.AdEventType.ERROR, (err) => {
-          lastLoadError = formatAdSdkError(err);
+          lastLoadError = formatAdSdkError(err, options.adUnitId);
           done(false);
         }),
       );
@@ -568,7 +570,7 @@ function buildAdMobDriver(): AdMobClientDriver {
           readyAd.addAdEventListener(admob.AdEventType.ERROR, (err) => {
             finish({
               status: 'no_ad',
-              errorMessage: formatAdSdkError(err),
+              errorMessage: formatAdSdkError(err, adUnitId),
             });
           }),
         );
@@ -577,13 +579,13 @@ function buildAdMobDriver(): AdMobClientDriver {
           readyAd.show().catch((err) => {
             finish({
               status: 'error',
-              errorMessage: formatAdSdkError(err),
+              errorMessage: formatAdSdkError(err, adUnitId),
             });
           });
         } catch (err) {
           finish({
             status: 'error',
-            errorMessage: formatAdSdkError(err),
+            errorMessage: formatAdSdkError(err, adUnitId),
           });
         }
       });

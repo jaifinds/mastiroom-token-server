@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MILESTONE_CHESTS,
   TASK_DEFINITIONS,
   getTaskCurrentProgress,
 } from '@/domain';
 import { services } from '@/services/ServiceContainer';
+import { loadDailyTasksState, saveDailyTasksState } from '@/services/storage/sessionStorage';
 import type {
   CategoryId,
   CustomWordSubmission,
@@ -33,6 +34,40 @@ export function useDailyTasks(level: number) {
     null,
   );
   const claimingRef = useRef(false);
+  const hydratedRef = useRef(false);
+
+  // Hydrate persisted daily task progress on mount so restarts don't reset tasks to 0
+  useEffect(() => {
+    let active = true;
+    void loadDailyTasksState(todayKey()).then((saved) => {
+      if (!active) return;
+      if (saved) {
+        setRoundsPlayed(saved.roundsPlayed);
+        setWins(saved.wins);
+        setFriendsAction(saved.friendsAction);
+        setActiveness(saved.activeness);
+        setClaimedTaskIds(saved.claimedTaskIds);
+        setClaimedMilestones(saved.claimedMilestones);
+      }
+      hydratedRef.current = true;
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    void saveDailyTasksState({
+      dateKey: todayKey(),
+      roundsPlayed,
+      wins,
+      friendsAction,
+      activeness,
+      claimedTaskIds,
+      claimedMilestones,
+    });
+  }, [activeness, claimedMilestones, claimedTaskIds, friendsAction, roundsPlayed, wins]);
 
   const counters: TaskProgressCounters = useMemo(
     () => ({

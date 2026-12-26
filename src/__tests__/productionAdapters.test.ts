@@ -217,6 +217,55 @@ describe('LiveKit Audio-Only Voice Adapter & Token Fallback', () => {
     expect(empty500State.errorMessage).toContain('HTTP 500');
     expect(empty500State.errorMessage).toContain('Vercel');
 
+    // Unique hangout room IDs must NOT be truncated to 6 chars
+    let sentBody: Record<string, unknown> | null = null;
+    const hangoutVoiceSvc = new LiveKitVoiceRoomService({
+      driver,
+      fallback: new MockVoiceRoomService(),
+      tokenEndpoint: 'https://token.example.com/api/livekit-token',
+      fetchFn: async (_url, init) => {
+        sentBody = JSON.parse(init.body) as Record<string, unknown>;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            token: 'hdr.pay.sig',
+            url: 'wss://spyvoice-fstrv9j1.livekit.cloud',
+          }),
+        };
+      },
+    });
+    await hangoutVoiceSvc.connect('hangout-abc123', 'player-1', ['player-1']);
+    expect(sentBody?.['roomName']).toBe('HANGOUT-ABC123');
+    expect(sentBody?.['identity']).toBe('player-1');
+    await hangoutVoiceSvc.disconnect();
+
+    // LiveKit "invalid token" error surfaces clear actionable message in strict mode
+    const invalidTokenDriver: LiveKitClientDriver = {
+      ...driver,
+      connectAudioRoom: async () => {
+        throw new Error('could not establish signal connection: invalid token');
+      },
+    };
+    const invalidTokenSvc = new LiveKitVoiceRoomService({
+      driver: invalidTokenDriver,
+      fallback: new MockVoiceRoomService(),
+      tokenEndpoint: 'https://token.example.com/api/livekit-token',
+      strictProduction: true,
+      fetchFn: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          token: 'hdr.pay.sig',
+          url: 'wss://spyvoice-fstrv9j1.livekit.cloud',
+        }),
+      }),
+    });
+    const invalidRes = await invalidTokenSvc.connect('MROOM1', 'player-1', ['player-1']);
+    expect(invalidRes.connectionState).toBe('error');
+    expect(invalidRes.errorMessage).toContain('LIVEKIT_API_KEY');
+    expect(invalidRes.errorMessage).toContain('LIVEKIT_API_SECRET');
+
     // Strict production mode surfaces error instead of silently falling back to mock voice
     const strictSvc = new LiveKitVoiceRoomService({
       driver,

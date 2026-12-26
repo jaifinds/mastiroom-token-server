@@ -10,16 +10,27 @@ import {
   RATE_LIMIT_POLICIES,
   SlidingWindowRateLimiter,
   checkChatLeaksSecretWord,
+  checkProfanity,
   evaluateIntegritySignals,
   isPrototypePollutionKey,
   runDeviceIntegrityCheck,
   sanitizeChatMessage,
 } from '@/security';
 import {
+  blockUser,
+  clearSafetyStateForTests,
+  getLocalReportCount,
+  isUserBlocked,
+  submitSafetyReport,
+  unblockUser,
+} from '@/services/firebase';
+import {
   clearPersistedSession,
   hasSeenInstallWelcome,
+  loadDailyTasksState,
   markInstallWelcomeSeen,
   resetInstallWelcomeForTests,
+  saveDailyTasksState,
 } from '@/services/storage/sessionStorage';
 import {
   AD_MESSAGES,
@@ -210,6 +221,54 @@ describe('Chat Sanitizer, Rate Limiter, Integrity Guard & Env Config', () => {
     expect(await hasSeenInstallWelcome()).toBe(true);
   });
 
+  it('blocks abusive profanity, supports UGC report/block, and persists daily task state', async () => {
+    expect(checkProfanity('hello friend').ok).toBe(true);
+    expect(checkProfanity('what a chutiya').ok).toBe(false);
+    expect(sanitizeChatMessage('f4ck off').ok).toBe(true); // non-listed token stays safe
+    expect(sanitizeChatMessage('total asshole').ok).toBe(false);
+
+    clearSafetyStateForTests();
+    await blockUser('u1', 'bad-u2');
+    expect(isUserBlocked('bad-u2')).toBe(true);
+    await unblockUser('u1', 'bad-u2');
+    expect(isUserBlocked('bad-u2')).toBe(false);
+
+    const badReport = await submitSafetyReport({
+      reporterId: 'u1',
+      targetId: 'bad-u2',
+      targetName: 'BadUser',
+      context: 'game_room',
+      reason: 'x',
+    });
+    expect(badReport.ok).toBe(false);
+
+    const goodReport = await submitSafetyReport({
+      reporterId: 'u1',
+      targetId: 'bad-u2',
+      targetName: 'BadUser',
+      context: 'game_room',
+      roomCode: 'MROOM1',
+      reason: 'Abusive voice language during turn',
+    });
+    expect(goodReport.ok).toBe(true);
+    expect(getLocalReportCount()).toBe(1);
+
+    await saveDailyTasksState({
+      dateKey: '2026-12-26',
+      roundsPlayed: 3,
+      wins: 2,
+      friendsAction: 1,
+      activeness: 40,
+      claimedTaskIds: ['daily-login'],
+      claimedMilestones: [10],
+    });
+    const loaded = await loadDailyTasksState('2026-12-26');
+    expect(loaded?.roundsPlayed).toBe(3);
+    expect(loaded?.wins).toBe(2);
+    expect(loaded?.activeness).toBe(40);
+    expect(loaded?.claimedMilestones).toEqual([10]);
+  });
+
   it('enforces sliding-window rate limit (1 msg per 1.5s)', () => {
     const rl = new SlidingWindowRateLimiter();
     expect(rl.check('chat:u1', RATE_LIMIT_POLICIES.chat, 1000).allowed).toBe(true);
@@ -239,12 +298,27 @@ describe('Chat Sanitizer, Rate Limiter, Integrity Guard & Env Config', () => {
     expect(devCfg.admob.isTestMode).toBe(true);
 
     const prodCfg = resolveEnvConfig(false);
+    expect(prodCfg.admob.androidAppId).toBe('ca-app-pub-3756046847365600~3822282086');
+    expect(prodCfg.admob.bannerUnitId).toBe('ca-app-pub-3756046847365600/4512547223');
+    expect(prodCfg.admob.rewardedUnitId).toBe('ca-app-pub-3756046847365600/3926544661');
     expect(prodCfg.admob.bannerUnitId).toBe(PRODUCTION_ADMOB_DEFAULTS.bannerUnitId);
     expect(prodCfg.admob.rewardedUnitId).toBe(PRODUCTION_ADMOB_DEFAULTS.rewardedUnitId);
     expect(prodCfg.firebase.projectId).toBe('hackathon-2026-dec');
     expect(prodCfg.livekit.url).toBe('wss://spyvoice-fstrv9j1.livekit.cloud');
     expect('apiSecret' in prodCfg.livekit).toBe(false);
     expect('apiKey' in prodCfg.livekit).toBe(false);
+
+    // Malformed AdMob Unit ID (e.g. App ID with "~" pasted in unit slot) falls back to valid production unit ID
+    const prevRew = process.env.EXPO_PUBLIC_ADMOB_REWARDED_UNIT_ID;
+    process.env.EXPO_PUBLIC_ADMOB_REWARDED_UNIT_ID = 'ca-app-pub-3756046847365600~3822282086';
+    expect(resolveEnvConfig(false).admob.rewardedUnitId).toBe(
+      'ca-app-pub-3756046847365600/3926544661',
+    );
+    if (prevRew === undefined) {
+      delete process.env.EXPO_PUBLIC_ADMOB_REWARDED_UNIT_ID;
+    } else {
+      process.env.EXPO_PUBLIC_ADMOB_REWARDED_UNIT_ID = prevRew;
+    }
   });
 
   it('validates all 4 required production env vars and seeds zero fake game rooms when useMock=false', () => {

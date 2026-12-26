@@ -7,6 +7,7 @@ import {
   FirebaseGameRoomService,
   FirebaseHangoutVoiceRoomService,
   FirebaseWordSubmissionService,
+  attachSafetyFirestore,
   type FirebaseClientBundle,
 } from '@/services/firebase';
 import type {
@@ -86,6 +87,8 @@ export function createServiceContainer(
     !useMock && drivers.firebase
       ? new FirebaseGameRoomService(drivers.firebase.firestore, mockRoom)
       : mockRoom;
+
+  attachSafetyFirestore(!useMock && drivers.firebase ? drivers.firebase.firestore : null);
 
   const hangout: HangoutVoiceRoomService =
     !useMock && drivers.firebase

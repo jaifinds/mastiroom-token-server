@@ -123,7 +123,7 @@ describe('Vercel Token Server Routing & Health Checks', () => {
 
   beforeAll(() => {
     process.env.LIVEKIT_URL = 'wss://spyvoice-fstrv9j1.livekit.cloud';
-    process.env.LIVEKIT_API_KEY = 'unit_test_key';
+    process.env.LIVEKIT_API_KEY = 'APIunitTestKey1';
     process.env.LIVEKIT_API_SECRET = 'unit_test_secret_placeholder';
   });
 
@@ -237,7 +237,7 @@ describe('Vercel Token Server Routing & Health Checks', () => {
       exp: number;
       video: { roomJoin: boolean; room: string; canPublishSources: string[] };
     };
-    expect(payload.iss).toBe('unit_test_key');
+    expect(payload.iss).toBe('APIunitTestKey1');
     expect(payload.sub).toBe('u-real-9');
     expect(payload.exp).toBeGreaterThan(payload.iat);
     expect(payload.nbf).toBeLessThanOrEqual(payload.iat);

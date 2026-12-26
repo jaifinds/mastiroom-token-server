@@ -90,7 +90,7 @@ export class FirebaseHangoutVoiceRoomService implements HangoutVoiceRoomService 
       void this.fetchActiveRooms()
         .then((rooms) => listener(rooms))
         .catch(() => undefined);
-    }, 6000);
+    }, 15_000);
 
     return () => {
       clearInterval(timer);
@@ -298,11 +298,15 @@ export class FirebaseHangoutVoiceRoomService implements HangoutVoiceRoomService 
     const cached = this.localCache.get(roomId);
     if (!cached) return;
     const active = new Set(speakingIds);
-    const next = cached.participants.map((p) => ({
-      ...p,
-      isSpeaking: active.has(p.id) && !p.isMuted,
-    }));
-    this.localCache.set(roomId, { ...cached, participants: next });
+    const updated: HangoutVoiceRoom = {
+      ...cached,
+      participants: cached.participants.map((p) => ({
+        ...p,
+        isSpeaking: active.has(p.id) && !p.isMuted,
+      })),
+    };
+    this.localCache.set(roomId, updated);
+    this.emitList();
   }
 
   async sendMessage(

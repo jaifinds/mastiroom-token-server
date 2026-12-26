@@ -86,7 +86,7 @@ export class FirebaseAuthenticationService implements AuthenticationService {
       this.fb.firestore.getDoc<Record<string, unknown>>(`users_private/${uid}`),
     ]);
 
-    const xp = typeof pubDoc?.xp === 'number' ? pubDoc.xp : (defaults.xp ?? 60);
+    const xp = typeof pubDoc?.xp === 'number' ? pubDoc.xp : (defaults.xp ?? 0);
     const progress = computeLevelProgress(xp);
     const tagSuffix = uid.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase().padStart(4, '0');
 
@@ -120,8 +120,8 @@ export class FirebaseAuthenticationService implements AuthenticationService {
       rank:
         typeof pubDoc?.rank === 'string'
           ? (pubDoc.rank as PlayerProfile['rank'])
-          : 'Gold',
-      rankPoints: typeof pubDoc?.rankPoints === 'number' ? pubDoc.rankPoints : 1620,
+          : 'Bronze',
+      rankPoints: typeof pubDoc?.rankPoints === 'number' ? pubDoc.rankPoints : 0,
       xp: progress.totalXp,
       level: progress.level,
       dob,
@@ -407,18 +407,56 @@ export class FirebaseAuthenticationService implements AuthenticationService {
 
   async deleteAccount(): Promise<{ ok: boolean; message: string }> {
     const uid = this.currentPlayer?.id;
-    if (uid) {
-      await Promise.allSettled([
-        this.fb.firestore.deleteDoc(`public_profiles/${uid}`),
-        this.fb.firestore.deleteDoc(`users_private/${uid}`),
-      ]);
-      await this.fb.auth.deleteCurrentUser();
+    try {
+      if (uid) {
+        // Delete owner subcollections (Firestore does not cascade-delete subcollections)
+        const [friends, blocked, invites] = await Promise.allSettled([
+          this.fb.firestore.queryCollection(`users_private/${uid}/friends`),
+          this.fb.firestore.queryCollection(`users_private/${uid}/blocked`),
+          this.fb.firestore.queryCollection(`users_private/${uid}/invites`),
+        ]);
+        const subDeletes: Array<Promise<void>> = [];
+        if (friends.status === 'fulfilled') {
+          for (const d of friends.value) {
+            subDeletes.push(this.fb.firestore.deleteDoc(`users_private/${uid}/friends/${d.id}`));
+          }
+        }
+        if (blocked.status === 'fulfilled') {
+          for (const d of blocked.value) {
+            subDeletes.push(this.fb.firestore.deleteDoc(`users_private/${uid}/blocked/${d.id}`));
+          }
+        }
+        if (invites.status === 'fulfilled') {
+          for (const d of invites.value) {
+            subDeletes.push(this.fb.firestore.deleteDoc(`users_private/${uid}/invites/${d.id}`));
+          }
+        }
+        await Promise.allSettled(subDeletes);
+        await Promise.allSettled([
+          this.fb.firestore.deleteDoc(`public_profiles/${uid}`),
+          this.fb.firestore.deleteDoc(`users_private/${uid}`),
+        ]);
+        await this.fb.auth.deleteCurrentUser();
+      }
+      this.currentPlayer = null;
+      this.processedXpKeys.clear();
+      await clearPersistedSession();
+      this.emit();
+      return { ok: true, message: 'Account and profile data permanently deleted.' };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/requires-recent-login/i.test(msg)) {
+        return {
+          ok: false,
+          message:
+            'For security, please sign out, sign back in, and tap Delete Account again.',
+        };
+      }
+      return {
+        ok: false,
+        message: 'Could not complete account deletion. Check your connection or email support.',
+      };
     }
-    this.currentPlayer = null;
-    this.processedXpKeys.clear();
-    await clearPersistedSession();
-    this.emit();
-    return { ok: true, message: 'Account and profile data permanently deleted.' };
   }
 
   async signOut(): Promise<void> {

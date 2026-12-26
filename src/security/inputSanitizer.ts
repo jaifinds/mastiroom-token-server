@@ -4,6 +4,8 @@
  * keys, null bytes, control characters, and oversized strings.
  */
 
+import { checkProfanity } from './profanityFilter';
+
 const PROTOTYPE_POLLUTION_TOKENS = new Set(['__proto__', 'constructor', 'prototype']);
 const HTML_SCRIPT_TAG_REGEX = /<script\b[^>]*>[\s\S]*?<\/script>|<[^>]+>/gi;
 const SQL_PATTERN_REGEX =
@@ -84,6 +86,10 @@ export function sanitizeChatMessage(raw: string): SanitizeResult {
   if (isPrototypePollutionKey(cleaned)) {
     return { ok: false, value: '', reason: 'Reserved keyword not allowed.' };
   }
+  const safety = checkProfanity(cleaned);
+  if (!safety.ok) {
+    return { ok: false, value: '', reason: safety.reason };
+  }
   return { ok: true, value: cleaned };
 }
 
@@ -98,6 +104,10 @@ export function sanitizePlayerName(raw: string): SanitizeResult {
   }
   if (isPrototypePollutionKey(cleaned)) {
     return { ok: false, value: '', reason: 'That name is reserved.' };
+  }
+  const safety = checkProfanity(cleaned);
+  if (!safety.ok) {
+    return { ok: false, value: cleaned, reason: 'Choose a respectful player name.' };
   }
   return { ok: true, value: cleaned };
 }
@@ -161,6 +171,10 @@ export function sanitizeSubmittedWord(raw: string): SanitizeResult {
       value: cleaned,
       reason: `Words must be ${INPUT_LIMITS.wordMax} characters or fewer.`,
     };
+  }
+  const safety = checkProfanity(cleaned);
+  if (!safety.ok) {
+    return { ok: false, value: cleaned, reason: 'Words must follow community guidelines.' };
   }
   return { ok: true, value: cleaned };
 }

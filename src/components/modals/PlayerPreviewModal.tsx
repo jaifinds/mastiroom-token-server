@@ -1,13 +1,19 @@
-import React from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AvatarBadge, RankChip, XpProgressBar } from '@/components/ui';
+import { blockUser, isUserBlocked, submitSafetyReport, unblockUser } from '@/services/firebase';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
 import type { RoomPlayer } from '@/types';
 
 interface PlayerPreviewModalProps {
   visible: boolean;
   player: RoomPlayer | null;
+  /** Current signed-in user UID (enables UGC Report & Block for other players) */
+  viewerUid?: string;
+  /** Optional context for moderation reports */
+  reportContext?: 'game_room' | 'hangout_room' | 'profile';
+  roomCode?: string | null;
   /** Passed ONLY when previewing the local player's own EXP bar */
   localXp?: number;
   onClose: () => void;
@@ -31,10 +37,50 @@ function formatGenderLabel(gender?: string | null): string {
 export function PlayerPreviewModal({
   visible,
   player,
+  viewerUid,
+  reportContext = 'profile',
+  roomCode = null,
   localXp,
   onClose,
 }: PlayerPreviewModalProps) {
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('');
+  const [safetyFeedback, setSafetyFeedback] = useState<string | null>(null);
+  const [blockedVersion, setBlockedVersion] = useState(0);
+
   if (!player) return null;
+
+  const isOtherUser = Boolean(viewerUid && viewerUid !== player.id);
+  const blocked = blockedVersion >= 0 && isUserBlocked(player.id);
+
+  const handleToggleBlock = async () => {
+    if (!viewerUid) return;
+    if (blocked) {
+      await unblockUser(viewerUid, player.id);
+      setSafetyFeedback(`${player.displayName} unblocked.`);
+    } else {
+      await blockUser(viewerUid, player.id);
+      setSafetyFeedback(`${player.displayName} blocked. Their messages will be hidden.`);
+    }
+    setBlockedVersion((v) => v + 1);
+  };
+
+  const handleSubmitReport = async () => {
+    if (!viewerUid) return;
+    const res = await submitSafetyReport({
+      reporterId: viewerUid,
+      targetId: player.id,
+      targetName: player.displayName,
+      context: reportContext,
+      roomCode,
+      reason: reportReason,
+    });
+    setSafetyFeedback(res.message);
+    if (res.ok) {
+      setReportReason('');
+      setReportOpen(false);
+    }
+  };
 
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent>
@@ -94,6 +140,65 @@ export function PlayerPreviewModal({
           {localXp !== undefined ? (
             <View style={styles.xpWrap}>
               <XpProgressBar xp={localXp} />
+            </View>
+          ) : null}
+
+          {safetyFeedback ? (
+            <Text style={[Typography.micro, styles.safetyNote]}>{safetyFeedback}</Text>
+          ) : null}
+
+          {/* Play Store Required UGC Safety: Report & Block other players */}
+          {isOtherUser ? (
+            <View style={styles.safetyWrap}>
+              <View style={styles.safetyRow}>
+                <Pressable
+                  onPress={() => {
+                    setSafetyFeedback(null);
+                    setReportOpen((v) => !v);
+                  }}
+                  accessibilityRole="button"
+                  style={styles.safetyBtn}
+                >
+                  <Ionicons name="flag-outline" size={14} color={Colors.dangerDark} />
+                  <Text style={styles.safetyBtnText}>Report</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    void handleToggleBlock();
+                  }}
+                  accessibilityRole="button"
+                  style={styles.safetyBtn}
+                >
+                  <Ionicons
+                    name={blocked ? 'checkmark-circle-outline' : 'ban-outline'}
+                    size={14}
+                    color={Colors.dangerDark}
+                  />
+                  <Text style={styles.safetyBtnText}>{blocked ? 'Unblock' : 'Block'}</Text>
+                </Pressable>
+              </View>
+
+              {reportOpen ? (
+                <View style={styles.reportBox}>
+                  <TextInput
+                    value={reportReason}
+                    onChangeText={(t) => setReportReason(t.slice(0, 200))}
+                    placeholder="Reason (e.g. abusive voice/chat)"
+                    placeholderTextColor={Colors.textMuted}
+                    maxLength={200}
+                    style={styles.reportInput}
+                  />
+                  <Pressable
+                    onPress={() => {
+                      void handleSubmitReport();
+                    }}
+                    accessibilityRole="button"
+                    style={styles.reportSubmit}
+                  >
+                    <Text style={styles.reportSubmitText}>Send Report</Text>
+                  </Pressable>
+                </View>
+              ) : null}
             </View>
           ) : null}
         </Pressable>
@@ -186,5 +291,63 @@ const styles = StyleSheet.create({
   xpWrap: {
     width: '100%',
     marginTop: 2,
+  },
+  safetyNote: {
+    color: Colors.primaryDark,
+    textAlign: 'center',
+  },
+  safetyWrap: {
+    width: '100%',
+    gap: Spacing.xs,
+    marginTop: 4,
+    paddingTop: Spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderSubtle,
+  },
+  safetyRow: {
+    flexDirection: 'row',
+    gap: Spacing.xs,
+  },
+  safetyBtn: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: Colors.dangerSoft,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  safetyBtnText: {
+    color: Colors.dangerDark,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  reportBox: {
+    gap: Spacing.xs,
+  },
+  reportInput: {
+    minHeight: 38,
+    backgroundColor: Colors.homeBackgroundAlt,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.md,
+    paddingHorizontal: Spacing.sm,
+    color: Colors.textPrimary,
+    fontSize: 12.5,
+  },
+  reportSubmit: {
+    minHeight: 36,
+    borderRadius: Radii.pill,
+    backgroundColor: Colors.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reportSubmitText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 });

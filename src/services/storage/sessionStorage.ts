@@ -96,7 +96,58 @@ export async function markInstallWelcomeSeen(): Promise<void> {
   }
 }
 
+export interface PersistedDailyTasksState {
+  dateKey: string;
+  roundsPlayed: number;
+  wins: number;
+  friendsAction: number;
+  activeness: number;
+  claimedTaskIds: string[];
+  claimedMilestones: number[];
+}
+
+const DAILY_TASKS_KEY_PREFIX = '@mastiroom:daily_tasks_v1:';
+const dailyMemoryFallback = new Map<string, string>();
+
+export async function saveDailyTasksState(state: PersistedDailyTasksState): Promise<void> {
+  const key = `${DAILY_TASKS_KEY_PREFIX}${state.dateKey}`;
+  const payload = JSON.stringify(state);
+  const storage = getAsyncStorage();
+  if (!storage) {
+    dailyMemoryFallback.set(key, payload);
+    return;
+  }
+  try {
+    await storage.setItem(key, payload);
+  } catch {
+    dailyMemoryFallback.set(key, payload);
+  }
+}
+
+export async function loadDailyTasksState(dateKey: string): Promise<PersistedDailyTasksState | null> {
+  const key = `${DAILY_TASKS_KEY_PREFIX}${dateKey}`;
+  const storage = getAsyncStorage();
+  try {
+    const raw = storage ? await storage.getItem(key) : (dailyMemoryFallback.get(key) ?? null);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedDailyTasksState>;
+    if (!parsed || parsed.dateKey !== dateKey) return null;
+    return {
+      dateKey,
+      roundsPlayed: typeof parsed.roundsPlayed === 'number' ? parsed.roundsPlayed : 0,
+      wins: typeof parsed.wins === 'number' ? parsed.wins : 0,
+      friendsAction: typeof parsed.friendsAction === 'number' ? parsed.friendsAction : 0,
+      activeness: typeof parsed.activeness === 'number' ? parsed.activeness : 0,
+      claimedTaskIds: Array.isArray(parsed.claimedTaskIds) ? parsed.claimedTaskIds : [],
+      claimedMilestones: Array.isArray(parsed.claimedMilestones) ? parsed.claimedMilestones : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Test-only helper to reset the per-install welcome flag in Jest. */
 export function resetInstallWelcomeForTests(): void {
   inMemoryInstallWelcomeSeen = false;
+  dailyMemoryFallback.clear();
 }

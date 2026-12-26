@@ -26,6 +26,7 @@
         "EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET": "hackathon-2026-dec.firebasestorage.app",
         "EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "537948170023",
         "EXPO_PUBLIC_LIVEKIT_URL": "wss://spyvoice-fstrv9j1.livekit.cloud",
+        "EXPO_PUBLIC_LIVEKIT_TOKEN_ENDPOINT": "https://mastiroom-token-server.vercel.app/api/livekit-token",
         "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-3756046847365600~3822282086",
         "EXPO_PUBLIC_ADMOB_BANNER_UNIT_ID": "ca-app-pub-3756046847365600/4512547223",
         "EXPO_PUBLIC_ADMOB_REWARDED_UNIT_ID": "ca-app-pub-3756046847365600/3926544661",
@@ -34,6 +35,7 @@
     },
     "production": {
       "distribution": "store",
+      "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
       },
@@ -44,6 +46,7 @@
         "EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET": "hackathon-2026-dec.firebasestorage.app",
         "EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "537948170023",
         "EXPO_PUBLIC_LIVEKIT_URL": "wss://spyvoice-fstrv9j1.livekit.cloud",
+        "EXPO_PUBLIC_LIVEKIT_TOKEN_ENDPOINT": "https://mastiroom-token-server.vercel.app/api/livekit-token",
         "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-3756046847365600~3822282086",
         "EXPO_PUBLIC_ADMOB_BANNER_UNIT_ID": "ca-app-pub-3756046847365600/4512547223",
         "EXPO_PUBLIC_ADMOB_REWARDED_UNIT_ID": "ca-app-pub-3756046847365600/3926544661",

@@ -184,6 +184,22 @@ export function ResultsModal({
               </View>
             </ScrollView>
 
+            {/* Who-voted-for-whom breakdown for post-match banter */}
+            {results.votes.length > 0 ? (
+              <View style={styles.voteBreakdownWrap}>
+                <Text style={styles.voteBreakdownTitle}>VOTE BREAKDOWN</Text>
+                <View style={styles.voteChips}>
+                  {results.votes.slice(0, 6).map((v) => (
+                    <View key={`${v.voterId}-${v.targetId}`} style={styles.voteChip}>
+                      <Text style={styles.voteChipText} numberOfLines={1}>
+                        {v.voterName} → {v.targetName}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+
             {statusMessage ? (
               <View style={styles.statusBanner}>
                 <Ionicons name="information-circle" size={16} color="#FEF08A" />
@@ -395,6 +411,37 @@ const styles = StyleSheet.create({
     ...Typography.micro,
     color: '#E0F2FE',
     fontVariant: ['tabular-nums'],
+  },
+  voteBreakdownWrap: {
+    backgroundColor: 'rgba(15,23,42,0.34)',
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: 'rgba(147,197,253,0.22)',
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    gap: 4,
+  },
+  voteBreakdownTitle: {
+    color: '#93C5FD',
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.7,
+  },
+  voteChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 5,
+  },
+  voteChip: {
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderRadius: Radii.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  voteChipText: {
+    color: '#E0F2FE',
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   statusBanner: {
     flexDirection: 'row',

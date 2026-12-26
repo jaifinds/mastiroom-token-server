@@ -31,6 +31,7 @@ function getNativeBannerModule(): typeof AdMobMod | null {
  */
 export function BannerAdSlot({ unitId, isTestMode }: BannerAdSlotProps) {
   const [loadFailed, setLoadFailed] = useState(false);
+  const [failCode, setFailCode] = useState<string | null>(null);
   const nativeAdMob = !loadFailed ? getNativeBannerModule() : null;
 
   if (nativeAdMob) {
@@ -44,7 +45,14 @@ export function BannerAdSlot({ unitId, isTestMode }: BannerAdSlotProps) {
           requestOptions={{
             requestNonPersonalizedAdsOnly: !canPersonalize,
           }}
-          onAdFailedToLoad={() => setLoadFailed(true)}
+          onAdFailedToLoad={(err) => {
+            const code =
+              err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+                ? err.code
+                : null;
+            setFailCode(code);
+            setLoadFailed(true);
+          }}
         />
       </View>
     );
@@ -62,7 +70,9 @@ export function BannerAdSlot({ unitId, isTestMode }: BannerAdSlotProps) {
       </View>
       <View style={styles.copy}>
         <Text style={[Typography.caption, styles.title]} numberOfLines={1}>
-          {loadFailed ? 'Banner ad unavailable right now' : 'AdMob Banner Slot (320×50)'}
+          {loadFailed
+            ? `Banner unavailable${failCode ? ` (${failCode})` : ''}`
+            : 'AdMob Banner Slot (320×50)'}
         </Text>
         <Text style={[Typography.micro, styles.unit]} numberOfLines={1}>
           {unitId}
