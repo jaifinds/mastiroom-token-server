@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, BackHandler, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { isAdminUser } from '@/config';
 import { useDailyTasks, useFriends, useGameController, useHangoutRooms, useWallet } from '@/hooks';
 import { HangoutRoomScreen } from '@/screens/HangoutRoomScreen';
 import { HomeScreen } from '@/screens/HomeScreen';
@@ -11,6 +12,7 @@ import { ModeSelectScreen } from '@/screens/ModeSelectScreen';
 import { VoiceRoomScreen } from '@/screens/VoiceRoomScreen';
 import { VoiceRoomsHubScreen } from '@/screens/VoiceRoomsHubScreen';
 import {
+  AdminConsoleModal,
   CreateRoomModal,
   EconomyDrawerModal,
   FriendsModal,
@@ -51,6 +53,10 @@ function SpyVoiceApp() {
   const [openEconomyTrigger, setOpenEconomyTrigger] = useState(0);
   const [showWelcomeScreen, setShowWelcomeScreen] = useState(false);
   const [welcomeCheckedThisMount, setWelcomeCheckedThisMount] = useState(false);
+  const [adminConsoleVisible, setAdminConsoleVisible] = useState(false);
+  const [adminWelcomeDismissed, setAdminWelcomeDismissed] = useState(false);
+
+  const isAdmin = isAdminUser(player);
 
   useEffect(() => {
     let active = true;
@@ -89,6 +95,25 @@ function SpyVoiceApp() {
       active = false;
     };
   }, [isRestoringSession, player, welcomeCheckedThisMount]);
+
+  // Hydrate approved live_words into the game engine & preload rewarded ads on foreground resume
+  const syncLiveWordsIntoEngine = useCallback(() => {
+    if (!services.submissions.hydrateLiveWords) return;
+    void services.submissions.hydrateLiveWords().then((words) => {
+      services.engine.setExtraWordPairs?.(words);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!player) return;
+    syncLiveWordsIntoEngine();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void services.ads.preloadRewardedAd?.();
+      }
+    });
+    return () => sub.remove();
+  }, [player, syncLiveWordsIntoEngine]);
 
   // Only request UMP consent & preload rewarded ads AFTER sign-in / session restore
   // and the one-time install Welcome screen settle so popups never stack.
@@ -200,6 +225,8 @@ function SpyVoiceApp() {
     }
     setShowModeSelect(false);
     setShowVoiceRoomsHub(false);
+    setAdminConsoleVisible(false);
+    setAdminWelcomeDismissed(false);
     await services.auth.signOut();
   }, [game, hangout]);
 
@@ -604,7 +631,20 @@ function SpyVoiceApp() {
           void handleSignOut();
         }}
         openEconomyTrigger={openEconomyTrigger}
+        isAdmin={isAdmin}
+        showAdminWelcomeBanner={isAdmin && !adminWelcomeDismissed}
+        onDismissAdminWelcome={() => setAdminWelcomeDismissed(true)}
+        onOpenAdminConsole={isAdmin ? () => setAdminConsoleVisible(true) : undefined}
       />
+      {isAdmin ? (
+        <AdminConsoleModal
+          visible={adminConsoleVisible}
+          player={player}
+          isAdmin={isAdmin}
+          onClose={() => setAdminConsoleVisible(false)}
+          onLiveWordsChanged={syncLiveWordsIntoEngine}
+        />
+      ) : null}
       <WelcomeScreenModal
         visible={showWelcomeScreen}
         displayName={player.displayName}

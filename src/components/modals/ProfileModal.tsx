@@ -111,6 +111,26 @@ export function ProfileModal({
     void Linking.openURL(`https://hackathon-2026-dec.web.app/${path}`).catch(() => undefined);
   };
 
+  const handleOpenAdPrivacy = async () => {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const admob = require('react-native-google-mobile-ads') as {
+        AdsConsent?: { showPrivacyOptionsForm?: () => Promise<unknown> };
+      };
+      if (admob?.AdsConsent?.showPrivacyOptionsForm) {
+        await admob.AdsConsent.showPrivacyOptionsForm();
+        setFeedback({ kind: 'success', message: 'Ad privacy preferences updated.' });
+        return;
+      }
+    } catch {
+      // Not required in this region or unavailable in offline dev mode
+    }
+    setFeedback({
+      kind: 'info',
+      message: 'Ad privacy form is not required for your region right now.',
+    });
+  };
+
   const handleAdjustDobYear = (delta: number) => {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob.trim() || DEFAULT_DOB);
     const y = match ? Number(match[1]) : 2000;
@@ -337,6 +357,9 @@ export function ProfileModal({
               </Pressable>
               <Pressable onPress={() => handleOpenLegal('delete-account.html')} style={styles.legalPill}>
                 <Text style={styles.legalPillText}>Web Deletion</Text>
+              </Pressable>
+              <Pressable onPress={() => { void handleOpenAdPrivacy(); }} style={styles.legalPill}>
+                <Text style={styles.legalPillText}>Ad Privacy</Text>
               </Pressable>
             </View>
 

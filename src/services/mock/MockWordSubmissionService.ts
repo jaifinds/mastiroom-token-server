@@ -91,12 +91,13 @@ export class MockWordSubmissionService implements WordSubmissionService {
   async approveSubmittedWord(
     submissionId: string,
     requesterUid: string,
+    isAdminOverride = false,
   ): Promise<WordSubmissionResult> {
-    if (!this.isAdmin(requesterUid)) {
+    if (!isAdminOverride && !this.isAdmin(requesterUid)) {
       return {
         ok: false,
         errorCode: 'UNAUTHORIZED_ADMIN',
-        errorMessage: 'Only ADMIN_UID can approve submitted words.',
+        errorMessage: 'Only an authorized admin can approve submitted words.',
       };
     }
 
@@ -135,12 +136,13 @@ export class MockWordSubmissionService implements WordSubmissionService {
   async rejectSubmittedWord(
     submissionId: string,
     requesterUid: string,
+    isAdminOverride = false,
   ): Promise<WordSubmissionResult> {
-    if (!this.isAdmin(requesterUid)) {
+    if (!isAdminOverride && !this.isAdmin(requesterUid)) {
       return {
         ok: false,
         errorCode: 'UNAUTHORIZED_ADMIN',
-        errorMessage: 'Only ADMIN_UID can reject submitted words.',
+        errorMessage: 'Only an authorized admin can reject submitted words.',
       };
     }
 

@@ -11,7 +11,13 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && request.auth.uid == '8pgbu7dmhJcAZV8EIskTK9Sgvin2';
+      return isSignedIn() && (
+        request.auth.uid == '8pgbu7dmhJcAZV8EIskTK9Sgvin2'
+        || (
+          request.auth.token.email == 'ajjubhaifree4@gmail.com'
+          && request.auth.token.email_verified == true
+        )
+      );
     }
 
     function isSafeWalletWrite() {

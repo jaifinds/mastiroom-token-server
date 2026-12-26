@@ -61,7 +61,7 @@ export function transitionGamePhase(
       from,
       to,
       nextPhase: from,
-      reason: `Transition ${from} -> ${to} is not permitted by the SpyVoice state machine.`,
+      reason: `Transition ${from} -> ${to} is not permitted by the MastiRoom state machine.`,
     };
   }
 

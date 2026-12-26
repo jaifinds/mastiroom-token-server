@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { AppState, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type * as AdMobMod from 'react-native-google-mobile-ads';
 import { ENV_CONFIG } from '@/config';
@@ -25,13 +25,30 @@ function getNativeBannerModule(): typeof AdMobMod | null {
 
 /**
  * Persistent bottom Banner Ad slot inside Android safe-area insets.
- * Renders the real Google AdMob anchored adaptive banner when
- * `EXPO_PUBLIC_USE_MOCK_SERVICES=false` and native linking is present,
- * falling back cleanly to a non-intrusive placeholder in mock/test mode.
+ * - Uses official Google AdMob anchored adaptive banner when linked in production.
+ * - Retries transient load failures cleanly (15s / 45s backoff) and on foreground resume.
+ * - Keeps technical error codes strictly in logs (calm copy for users).
  */
 export function BannerAdSlot({ unitId, isTestMode }: BannerAdSlotProps) {
   const [loadFailed, setLoadFailed] = useState(false);
-  const [failCode, setFailCode] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+  const retryCountRef = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && loadFailed) {
+        retryCountRef.current = 0;
+        setLoadFailed(false);
+        setRetryTick((n) => n + 1);
+      }
+    });
+    return () => {
+      sub.remove();
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, [loadFailed]);
+
   const nativeAdMob = !loadFailed ? getNativeBannerModule() : null;
 
   if (nativeAdMob) {
@@ -40,18 +57,27 @@ export function BannerAdSlot({ unitId, isTestMode }: BannerAdSlotProps) {
     return (
       <View style={styles.nativeWrap}>
         <BannerAd
+          key={`${unitId}-${retryTick}`}
           unitId={unitId}
           size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
           requestOptions={{
             requestNonPersonalizedAdsOnly: !canPersonalize,
           }}
+          onAdLoaded={() => {
+            retryCountRef.current = 0;
+          }}
           onAdFailedToLoad={(err) => {
-            const code =
-              err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
-                ? err.code
-                : null;
-            setFailCode(code);
+            console.warn('[MastiRoom Banner]', err);
             setLoadFailed(true);
+            if (retryCountRef.current < 2) {
+              const delayMs = retryCountRef.current === 0 ? 15_000 : 45_000;
+              retryCountRef.current += 1;
+              if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+              retryTimerRef.current = setTimeout(() => {
+                setLoadFailed(false);
+                setRetryTick((n) => n + 1);
+              }, delayMs);
+            }
           }}
         />
       </View>
@@ -65,17 +91,15 @@ export function BannerAdSlot({ unitId, isTestMode }: BannerAdSlotProps) {
     >
       <View style={styles.badge}>
         <Text style={[Typography.micro, styles.badgeText]}>
-          {isTestMode ? 'TEST AD' : 'AD'}
+          {isTestMode ? 'TEST AD' : 'SPONSOR'}
         </Text>
       </View>
       <View style={styles.copy}>
         <Text style={[Typography.caption, styles.title]} numberOfLines={1}>
-          {loadFailed
-            ? `Banner unavailable${failCode ? ` (${failCode})` : ''}`
-            : 'AdMob Banner Slot (320×50)'}
+          {loadFailed ? 'Ad temporarily unavailable' : 'MastiRoom Sponsor Banner'}
         </Text>
         <Text style={[Typography.micro, styles.unit]} numberOfLines={1}>
-          {unitId}
+          {isTestMode ? unitId : 'Dimag Lagao, Games Khelo!'}
         </Text>
       </View>
       <Ionicons name="shield-checkmark-outline" size={16} color={Colors.textMuted} />

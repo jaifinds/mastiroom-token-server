@@ -100,6 +100,10 @@ interface HomeScreenProps {
   onSignOut: () => void;
   openSubmitWordsTrigger?: number;
   openEconomyTrigger?: number;
+  isAdmin?: boolean;
+  showAdminWelcomeBanner?: boolean;
+  onDismissAdminWelcome?: () => void;
+  onOpenAdminConsole?: () => void;
 }
 
 /**
@@ -163,6 +167,10 @@ export function HomeScreen({
   onSignOut,
   openSubmitWordsTrigger = 0,
   openEconomyTrigger = 0,
+  isAdmin = false,
+  showAdminWelcomeBanner = false,
+  onDismissAdminWelcome,
+  onOpenAdminConsole,
 }: HomeScreenProps) {
   const [economyVisible, setEconomyVisible] = useState(false);
   const [economyTab, setEconomyTab] = useState<'coins' | 'shop'>('coins');
@@ -263,6 +271,16 @@ export function HomeScreen({
                 >
                   <Ionicons name="create" size={18} color="#7C3AED" />
                 </Pressable>
+                {isAdmin && onOpenAdminConsole ? (
+                  <Pressable
+                    onPress={onOpenAdminConsole}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open Admin Console"
+                    style={[styles.topCircleBtn, styles.adminBtn, Shadows.card]}
+                  >
+                    <Ionicons name="shield-checkmark" size={18} color="#92400E" />
+                  </Pressable>
+                ) : null}
               </View>
             </View>
 
@@ -301,6 +319,30 @@ export function HomeScreen({
           </View>
 
           <View style={styles.body}>
+            {isAdmin && showAdminWelcomeBanner ? (
+              <View style={styles.adminWelcomeCard}>
+                <View style={styles.adminIconCircle}>
+                  <Ionicons name="shield-checkmark" size={18} color="#78350F" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.adminWelcomeTitle}>Welcome Admin</Text>
+                  <Text style={styles.adminWelcomeSub} numberOfLines={1}>
+                    {player.email ?? 'Admin Console unlocked'}
+                  </Text>
+                </View>
+                {onOpenAdminConsole ? (
+                  <Pressable onPress={onOpenAdminConsole} style={styles.adminOpenPill}>
+                    <Text style={styles.adminOpenText}>Console</Text>
+                  </Pressable>
+                ) : null}
+                {onDismissAdminWelcome ? (
+                  <Pressable onPress={onDismissAdminWelcome} hitSlop={8}>
+                    <Ionicons name="close" size={18} color="#92400E" />
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
             {roomError ? (
               <View style={styles.errorBanner}>
                 <Ionicons name="alert-circle" size={18} color={Colors.dangerDark} />
@@ -755,6 +797,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  adminBtn: {
+    backgroundColor: '#FEF08A',
+    borderColor: '#D97706',
+  },
+  adminWelcomeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
+    borderRadius: Radii.lg,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+  },
+  adminIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#FDE047',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  adminWelcomeTitle: { color: '#78350F', fontSize: 13.5, fontWeight: '900' },
+  adminWelcomeSub: { color: '#92400E', fontSize: 11, fontWeight: '600' },
+  adminOpenPill: {
+    backgroundColor: '#D97706',
+    borderRadius: Radii.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  adminOpenText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '900' },
   eventDot: {
     position: 'absolute',
     top: 4,

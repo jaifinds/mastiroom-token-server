@@ -274,6 +274,8 @@ function buildLiveKitDriver(): LiveKitClientDriver {
 }
 
 function formatAdSdkError(err: unknown, adUnitId?: string): string {
+  // Keep detailed technical error codes strictly in dev/logcat diagnostics,
+  // never dumping raw SDK jargon on everyday players.
   if (err && typeof err === 'object') {
     const rec = err as { code?: unknown; message?: unknown; userInfo?: { code?: unknown; message?: unknown } };
     const rawCode =
@@ -291,32 +293,26 @@ function formatAdSdkError(err: unknown, adUnitId?: string): string {
     const code = rawCode.toLowerCase();
     const msgLower = rawMsg.toLowerCase();
 
+    console.warn('[MastiRoom AdMob]', { code: rawCode, message: rawMsg, adUnitId });
+
     if (code.includes('network') || msgLower.includes('network')) {
-      return `Network error loading ad (${rawCode || 'network'}). Check internet and tap Retry.`;
+      return 'No internet connection. Please check your network and try again.';
     }
     if (
       code.includes('no-fill') ||
       msgLower.includes('no fill') ||
       msgLower.includes('no ad')
     ) {
-      return `No ad fill from AdMob right now (${rawCode || 'no-fill'}). Tap Retry shortly.`;
+      return 'No ad available right now. Please try again in a moment.';
     }
     if (code.includes('invalid-request') || code.includes('app-id')) {
-      const unitHint = adUnitId ? ` [unit: ${adUnitId}]` : '';
-      const detail = rawMsg ? ` ${rawMsg}` : '';
-      return `AdMob rejected request (${rawCode}).${detail}${unitHint} Verify the unit is Rewarded format in AdMob Console and linked to com.spyvoice.app.`;
+      return 'Ad is temporarily unavailable right now. Please try again later.';
     }
     if (code.includes('internal-error')) {
-      return `AdMob internal error (${rawCode}). Tap Retry in a few seconds.`;
-    }
-    if (rawMsg) {
-      return `Ad unavailable: ${rawMsg}`;
-    }
-    if (rawCode) {
-      return `Ad unavailable (${rawCode}). Tap Retry in a few seconds.`;
+      return 'Unable to load an ad right now. Please try again shortly.';
     }
   }
-  return 'No ads available right now. Tap Retry in a few seconds.';
+  return 'Ad is unavailable right now. Please try again in a moment.';
 }
 
 function buildAdMobDriver(): AdMobClientDriver {
@@ -396,7 +392,7 @@ function buildAdMobDriver(): AdMobClientDriver {
       };
 
       const tid = setTimeout(() => {
-        lastLoadError = 'Rewarded ad load timed out (15s). Tap Retry.';
+        lastLoadError = 'Ad took too long to load. Please try again.';
         done(false);
       }, 15_000);
 
@@ -505,7 +501,7 @@ function buildAdMobDriver(): AdMobClientDriver {
         if (!ok || !preloadedRewarded || !preloadedRewarded.loaded) {
           return {
             status: 'no_ad',
-            errorMessage: lastLoadError || 'No ads available right now. Tap Retry shortly.',
+            errorMessage: lastLoadError || 'No ad available right now. Please try again in a moment.',
           };
         }
       }
@@ -539,7 +535,7 @@ function buildAdMobDriver(): AdMobClientDriver {
         let timeoutId = setTimeout(() => {
           finish({
             status: 'error',
-            errorMessage: 'Ad took too long to open. Please tap Retry.',
+            errorMessage: 'Ad took too long to open. Please try again.',
           });
         }, 10_000);
 
@@ -551,7 +547,7 @@ function buildAdMobDriver(): AdMobClientDriver {
               finish(
                 earnedReward
                   ? { status: 'rewarded', rewardId }
-                  : { status: 'error', errorMessage: 'Ad display timed out. Please tap Retry.' },
+                  : { status: 'error', errorMessage: 'Ad closed unexpectedly. Please try again.' },
               );
             }, 90_000);
           }),

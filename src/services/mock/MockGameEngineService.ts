@@ -50,10 +50,15 @@ export class MockGameEngineService implements GameEngineService {
   readonly #secrets = new Map<string, RoomRoundSecret>();
   private readonly roomService: GameRoomService;
   private readonly rng: () => number;
+  private extraWordPairs: WordPair[] = [];
 
   constructor(roomService: GameRoomService, rng: () => number = Math.random) {
     this.roomService = roomService;
     this.rng = rng;
+  }
+
+  setExtraWordPairs(pairs: WordPair[]): void {
+    this.extraWordPairs = pairs.slice();
   }
 
   private getOrCreateCategoryVotes(roomId: string): Record<string, CategoryId> {
@@ -191,7 +196,10 @@ export class MockGameEngineService implements GameEngineService {
       activeCategory: winningCategory,
     });
 
-    const bank = WORD_BANK[winningCategory];
+    const approvedForCategory = this.extraWordPairs.filter(
+      (w) => w.categoryId === winningCategory,
+    );
+    const bank = [...WORD_BANK[winningCategory], ...approvedForCategory];
     const wordPair = bank[Math.floor(this.rng() * bank.length)];
     const spyIndex = Math.floor(this.rng() * current.players.length);
     const spyPlayerId = current.players[spyIndex].id;

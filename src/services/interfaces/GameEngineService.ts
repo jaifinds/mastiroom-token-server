@@ -3,6 +3,7 @@ import type {
   PrivatePlayerState,
   RoomPublicState,
   RoundResults,
+  WordPair,
 } from '@/types';
 
 /**
@@ -32,5 +33,6 @@ export interface GameEngineService {
   }>;
   prepareNextRound(roomId: string): Promise<RoomPublicState>;
   returnToLobby(roomId: string): Promise<RoomPublicState>;
+  setExtraWordPairs?(pairs: WordPair[]): void;
   clearRoomSecrets(roomId: string): void;
 }

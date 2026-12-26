@@ -22,7 +22,17 @@ export interface WordSubmissionService {
   getPendingSubmissions(requesterUid: string): CustomWordSubmission[];
   getUserSubmissions(userUid: string): CustomWordSubmission[];
   getLiveApprovedWords(): WordPair[];
-  approveSubmittedWord(submissionId: string, requesterUid: string): Promise<WordSubmissionResult>;
-  rejectSubmittedWord(submissionId: string, requesterUid: string): Promise<WordSubmissionResult>;
+  approveSubmittedWord(
+    submissionId: string,
+    requesterUid: string,
+    isAdminOverride?: boolean,
+  ): Promise<WordSubmissionResult>;
+  rejectSubmittedWord(
+    submissionId: string,
+    requesterUid: string,
+    isAdminOverride?: boolean,
+  ): Promise<WordSubmissionResult>;
+  hydrateSubmissions?(requesterUid: string, isAdmin?: boolean): Promise<CustomWordSubmission[]>;
+  hydrateLiveWords?(): Promise<WordPair[]>;
   subscribe(listener: (submissions: CustomWordSubmission[]) => void): () => void;
 }

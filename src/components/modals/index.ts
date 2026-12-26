@@ -12,3 +12,4 @@ export * from './DailyTasksModal';
 export * from './SubmitWordsModal';
 export * from './PlayerPreviewModal';
 export * from './WelcomeScreenModal';
+export * from './AdminConsoleModal';

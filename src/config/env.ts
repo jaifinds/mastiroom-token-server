@@ -25,6 +25,8 @@ export interface SpyVoiceEnvConfig {
   useMockServices: boolean;
   supportEmail: string;
   adminUid: string;
+  adminEmail: string;
+  sentryDsn: string;
   firebase: {
     apiKey: string;
     androidApiKey: string;
@@ -111,8 +113,13 @@ export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
     ),
     adminUid: cleanEnv(
       process.env.EXPO_PUBLIC_ADMIN_UID,
-      'REPLACE_WITH_YOUR_FIREBASE_UID',
+      '8pgbu7dmhJcAZV8EIskTK9Sgvin2',
     ),
+    adminEmail: cleanEnv(
+      process.env.EXPO_PUBLIC_ADMIN_EMAIL,
+      'ajjubhaifree4@gmail.com',
+    ).toLowerCase(),
+    sentryDsn: cleanEnv(process.env.EXPO_PUBLIC_SENTRY_DSN),
     firebase: {
       apiKey: cleanEnv(process.env.EXPO_PUBLIC_FIREBASE_API_KEY),
       androidApiKey: cleanEnv(process.env.EXPO_PUBLIC_FIREBASE_ANDROID_API_KEY),
@@ -166,6 +173,35 @@ export function resolveEnvConfig(forceDev?: boolean): SpyVoiceEnvConfig {
 }
 
 export const ENV_CONFIG: SpyVoiceEnvConfig = resolveEnvConfig();
+
+/**
+ * Strict Admin identity check.
+ * Normalizes email (`trim().toLowerCase()`) and matches against configured admin email
+ * (`ajjubhaifree4@gmail.com`) or admin UID (`8pgbu7dmhJcAZV8EIskTK9Sgvin2`).
+ * Guarantees false for guests, blank emails, or any regular player.
+ */
+export function isAdminUser(
+  user?: { id?: string | null; email?: string | null; isGuest?: boolean } | null,
+  config: SpyVoiceEnvConfig = ENV_CONFIG,
+): boolean {
+  if (!user || user.isGuest) return false;
+  const targetEmail = config.adminEmail.trim().toLowerCase();
+  const normalizedEmail = typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+  if (targetEmail && normalizedEmail && normalizedEmail === targetEmail) {
+    return true;
+  }
+  const targetUid = config.adminUid.trim();
+  const normalizedUid = typeof user.id === 'string' ? user.id.trim() : '';
+  if (
+    targetUid &&
+    targetUid !== 'REPLACE_WITH_YOUR_FIREBASE_UID' &&
+    normalizedUid &&
+    normalizedUid === targetUid
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export interface ProductionEnvValidationResult {
   ok: boolean;

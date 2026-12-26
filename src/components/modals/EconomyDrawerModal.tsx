@@ -218,6 +218,9 @@ export function EconomyDrawerModal({
                     })}
                   </View>
 
+                  <Text style={[Typography.micro, styles.disclosure]}>
+                    Coins are credited automatically only after the full video finishes.
+                  </Text>
                   <AppButton
                     label={
                       isAdLoading
@@ -227,7 +230,7 @@ export function EconomyDrawerModal({
                           : adWaitSecondsLeft > 0
                             ? `Next Ad Ready (${adWaitSecondsLeft}s)`
                             : feedback?.kind === 'error'
-                              ? `Retry Ad ${adStreakCount + 1}/${REWARDED_AD_STREAK_CONFIG.maxAdsPerStreak} (+${nextAdRewardCoins}c)`
+                              ? `Try Again (${nextAdRewardCoins}c)`
                               : `Watch Ad ${adStreakCount + 1}/${REWARDED_AD_STREAK_CONFIG.maxAdsPerStreak} (+${nextAdRewardCoins}c)`
                     }
                     variant={isAdOnStreakCooldown ? 'secondary' : 'gold'}
@@ -441,6 +444,10 @@ const styles = StyleSheet.create({
   streakRow: {
     flexDirection: 'row',
     gap: Spacing.xs,
+  },
+  disclosure: {
+    color: Colors.textMuted,
+    textAlign: 'center',
   },
   streakChip: {
     flex: 1,
