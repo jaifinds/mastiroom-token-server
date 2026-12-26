@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, BackHandler, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { OtaUpdateBanner } from '@/components/ui/OtaUpdateBanner';
 import { isAdminUser } from '@/config';
 import {
   useDailyTasks,
@@ -302,8 +303,10 @@ function SpyVoiceApp() {
 
   const startupRoute = resolveStartupRoute(isRestoringSession, Boolean(player));
 
+  let activeScreen: React.ReactNode;
+
   if (startupRoute === 'loading') {
-    return (
+    activeScreen = (
       <View
         style={{
           flex: 1,
@@ -316,10 +319,8 @@ function SpyVoiceApp() {
         <ActivityIndicator size="large" color="#FDE047" />
       </View>
     );
-  }
-
-  if (startupRoute === 'login' || !player) {
-    return (
+  } else if (startupRoute === 'login' || !player) {
+    activeScreen = (
       <>
         <StatusBar style="light" />
         <LoginScreen
@@ -338,10 +339,8 @@ function SpyVoiceApp() {
         />
       </>
     );
-  }
-
-  if (game.room) {
-    return (
+  } else if (game.room) {
+    activeScreen = (
       <>
         <StatusBar style="light" />
         <VoiceRoomScreen
@@ -407,10 +406,8 @@ function SpyVoiceApp() {
         {renderInsufficientCoinsModal()}
       </>
     );
-  }
-
-  if (hangout.activeRoom) {
-    return (
+  } else if (hangout.activeRoom) {
+    activeScreen = (
       <>
         <StatusBar style="light" />
         <HangoutRoomScreen
@@ -433,10 +430,8 @@ function SpyVoiceApp() {
         />
       </>
     );
-  }
-
-  if (showVoiceRoomsHub) {
-    return (
+  } else if (showVoiceRoomsHub) {
+    activeScreen = (
       <>
         <StatusBar style="light" />
         <VoiceRoomsHubScreen
@@ -491,10 +486,8 @@ function SpyVoiceApp() {
         />
       </>
     );
-  }
-
-  if (showModeSelect) {
-    return (
+  } else if (showModeSelect) {
+    activeScreen = (
       <>
         <StatusBar style="light" />
         <ModeSelectScreen
@@ -581,12 +574,11 @@ function SpyVoiceApp() {
         {renderInsufficientCoinsModal()}
       </>
     );
-  }
-
-  return (
-    <>
-      <StatusBar style="dark" />
-      <HomeScreen
+  } else {
+    activeScreen = (
+      <>
+        <StatusBar style="dark" />
+        <HomeScreen
         player={player}
         wallet={walletState.wallet}
         catalog={walletState.catalog}
@@ -700,33 +692,6 @@ function SpyVoiceApp() {
           onTestAdRewards={() => setOpenEconomyTrigger((n) => n + 1)}
         />
       ) : null}
-      {ota.updateReady ? (
-        <Pressable
-          onPress={() => {
-            void ota.applyUpdate();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Restart app to apply downloaded update"
-          style={{
-            position: 'absolute',
-            top: 46,
-            left: 16,
-            right: 16,
-            backgroundColor: '#0F172A',
-            borderRadius: 999,
-            paddingHorizontal: 16,
-            paddingVertical: 10,
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderWidth: 1,
-            borderColor: '#38BDF8',
-          }}
-        >
-          <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' }}>
-            New update downloaded — tap to restart
-          </Text>
-        </Pressable>
-      ) : null}
       <WelcomeScreenModal
         visible={showWelcomeScreen}
         displayName={player.displayName}
@@ -737,6 +702,14 @@ function SpyVoiceApp() {
       />
       {renderInsufficientCoinsModal()}
     </>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1 }}>
+      {activeScreen}
+      <OtaUpdateBanner ota={ota} />
+    </View>
   );
 }
 

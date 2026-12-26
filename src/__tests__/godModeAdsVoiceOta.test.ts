@@ -1,5 +1,9 @@
 import { OFFICIAL_GOOGLE_TEST_AD_UNITS, PRODUCTION_ADMOB_DEFAULTS, resolveEnvConfig } from '@/config';
-import { shouldRunOtaCheck } from '@/config/otaGuard';
+import {
+  formatOtaProgressPercent,
+  getOtaBannerMode,
+  shouldRunOtaCheck,
+} from '@/config/otaGuard';
 import { AdMobAdvertisingService, type AdMobClientDriver } from '@/services/ads';
 import {
   FirebaseAuthenticationService,
@@ -205,12 +209,24 @@ describe('Voice Idle vs Error State Distinction', () => {
   });
 });
 
-describe('Expo EAS OTA Update Guard', () => {
+describe('Expo EAS OTA Update Guard & Non-Blocking Banner Helpers', () => {
   it('safely skips OTA checks in dev, disabled builds, and Jest test runtime', () => {
     expect(shouldRunOtaCheck(true, true)).toBe(false);
     expect(shouldRunOtaCheck(false, false)).toBe(false);
     // NODE_ENV is 'test' in Jest so shouldRunOtaCheck always returns false here
     expect(shouldRunOtaCheck(false, true)).toBe(false);
+  });
+
+  it('shows downloading bar silently, ready prompt until Later, and formats real % without fake MB', () => {
+    expect(getOtaBannerMode({ downloading: true, updateReady: false, dismissed: false })).toBe('downloading');
+    expect(getOtaBannerMode({ downloading: false, updateReady: true, dismissed: false })).toBe('ready');
+    expect(getOtaBannerMode({ downloading: false, updateReady: true, dismissed: true })).toBe('hidden');
+    expect(getOtaBannerMode({ downloading: false, updateReady: false, dismissed: false })).toBe('hidden');
+
+    expect(formatOtaProgressPercent(null)).toBeNull();
+    expect(formatOtaProgressPercent(0)).toBeNull();
+    expect(formatOtaProgressPercent(0.42)).toBe('42%');
+    expect(formatOtaProgressPercent(1)).toBe('100%');
   });
 });
 
