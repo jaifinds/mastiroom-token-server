@@ -11,7 +11,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return false;
+      return isSignedIn() && request.auth.uid == '8pgbu7dmhJcAZV8EIskTK9Sgvin2';
     }
 
     // --- Public player profile (NO exact DOB, email, phone, or auth tokens!) ---
