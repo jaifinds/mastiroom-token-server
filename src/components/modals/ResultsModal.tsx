@@ -287,7 +287,7 @@ const styles = StyleSheet.create({
     borderRadius: 41,
     borderWidth: 3.5,
     overflow: 'hidden',
-    backgroundColor: '#C4B5FD',
+    backgroundColor: '#1141A5',
     zIndex: 10,
   },
   mascotWinBorder: { borderColor: '#FDE047' },

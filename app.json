@@ -15,7 +15,7 @@
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/app_logo.png",
-        "backgroundColor": "#C4B5FD"
+        "backgroundColor": "#1141A5"
       },
       "permissions": [
         "android.permission.RECORD_AUDIO",

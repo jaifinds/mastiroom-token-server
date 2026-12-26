@@ -155,7 +155,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 4,
     borderColor: '#FEF08A',
-    backgroundColor: '#C4B5FD',
+    backgroundColor: '#1141A5',
     ...Shadows.hero,
   },
   logoImg: {
