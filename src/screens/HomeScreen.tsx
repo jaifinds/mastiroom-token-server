@@ -99,6 +99,7 @@ interface HomeScreenProps {
   onInviteFriend: (friendId: string, roomCode: string) => void;
   onSignOut: () => void;
   openSubmitWordsTrigger?: number;
+  openEconomyTrigger?: number;
 }
 
 /**
@@ -161,6 +162,7 @@ export function HomeScreen({
   onInviteFriend,
   onSignOut,
   openSubmitWordsTrigger = 0,
+  openEconomyTrigger = 0,
 }: HomeScreenProps) {
   const [economyVisible, setEconomyVisible] = useState(false);
   const [economyTab, setEconomyTab] = useState<'coins' | 'shop'>('coins');
@@ -177,6 +179,14 @@ export function HomeScreen({
       setSubmitWordsVisible(true);
     }
   }, [openSubmitWordsTrigger]);
+
+  React.useEffect(() => {
+    if (openEconomyTrigger > 0) {
+      onClearWalletFeedback();
+      setEconomyTab('coins');
+      setEconomyVisible(true);
+    }
+  }, [onClearWalletFeedback, openEconomyTrigger]);
 
   const adConfig = services.ads.getAdUnitConfig();
   const canAffordRanked = wallet.balance >= ECONOMY_CONFIG.rankedEntryFee;

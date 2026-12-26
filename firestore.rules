@@ -2,7 +2,6 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Replace with your real Firebase Authentication UID before deploying
     function isSignedIn() {
       return request.auth != null;
     }
@@ -12,7 +11,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && request.auth.uid == 'REPLACE_WITH_YOUR_FIREBASE_UID';
+      return false;
     }
 
     // --- Public player profile (NO exact DOB, email, phone, or auth tokens!) ---
@@ -51,11 +50,10 @@ service cloud.firestore {
         && request.resource.data.spyWord.size() >= 2
         && request.resource.data.spyWord.size() <= 30;
       allow read: if isAdmin() || (isSignedIn() && resource.data.submittedBy == request.auth.uid);
-      // Only ADMIN_UID can approve/reject pending submissions
       allow update, delete: if isAdmin();
     }
 
-    // --- Live approved word bank (read by signed-in players, written ONLY by ADMIN_UID) ---
+    // --- Live approved word bank (read by signed-in players, written ONLY by admin) ---
     match /live_words/{wordId} {
       allow read: if isSignedIn();
       allow create, update, delete: if isAdmin();
@@ -78,8 +76,6 @@ service cloud.firestore {
         && !('spyPlayerId' in request.resource.data)
         && !('civilianWord' in request.resource.data)
         && !('spyWord' in request.resource.data);
-      // Strict speaker ownership: during DISCUSSION, only the active speaker can advance
-      // the turn before turnDeadlineMs expires.
       allow update: if isSignedIn()
         && !('spyPlayerId' in request.resource.data)
         && !('civilianWord' in request.resource.data)
@@ -87,7 +83,6 @@ service cloud.firestore {
         && isTurnChangeValid();
       allow delete: if isSignedIn() && resource.data.ownerPlayerId == request.auth.uid;
 
-      // Room quick chat (max 120 chars, authenticated sender)
       match /messages/{msgId} {
         allow read: if isSignedIn();
         allow create: if isSignedIn()

@@ -30,6 +30,13 @@ export function useWallet(player: PlayerProfile | null) {
     };
   }, []);
 
+  // Hydrate persisted Firestore wallet + real leaderboard whenever user signs in / changes
+  useEffect(() => {
+    if (!player?.id) return;
+    void services.economy.hydrateForUser?.(player.id);
+    void services.ads.preloadRewardedAd?.();
+  }, [player?.id]);
+
   // Tick live countdown only while an inter-ad wait or post-streak cooldown is active
   const activeWaitTargetMs = Math.max(adCooldownUntilMs ?? 0, adNextAllowedAtMs ?? 0) || null;
 

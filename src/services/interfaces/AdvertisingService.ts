@@ -15,6 +15,7 @@ export interface AdvertisingService {
   getAdUnitConfig(): AdUnitConfig;
   getConsentState(): AdConsentState;
   requestConsentIfRequired(): Promise<AdConsentState>;
+  preloadRewardedAd?(): Promise<void>;
   showRewardedAd(
     expectedCoins: number,
     options?: { onRewardedEarned?: (rewardId: string, coins: number) => void },

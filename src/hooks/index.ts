@@ -4,3 +4,4 @@ export * from './useFriends';
 export * from './useDailyTasks';
 export * from './useGameController';
 export * from './useHangoutRooms';
+export * from './useKeyboardHeight';

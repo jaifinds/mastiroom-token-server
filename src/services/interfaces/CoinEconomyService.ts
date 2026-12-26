@@ -12,6 +12,7 @@ import type {
  */
 export interface CoinEconomyService {
   getWallet(): CoinWalletState;
+  hydrateForUser?(uid: string): Promise<void>;
   subscribe(listener: (wallet: CoinWalletState) => void): () => void;
   getCatalog(): readonly CosmeticItem[];
   getLeaderboard(currentPlayer: {

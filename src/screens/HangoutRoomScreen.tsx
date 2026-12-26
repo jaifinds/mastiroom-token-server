@@ -15,6 +15,7 @@ import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { AvatarBadge, BannerAdSlot } from '@/components/ui';
 import { PlayerPreviewModal } from '@/components/modals';
+import { useKeyboardHeight } from '@/hooks';
 import { INPUT_LIMITS } from '@/security';
 import { services } from '@/services/ServiceContainer';
 import { Radii, Spacing } from '@/theme';
@@ -83,6 +84,8 @@ export function HangoutRoomScreen({
   const [chatDraft, setChatDraft] = useState('');
   const [previewUser, setPreviewUser] = useState<HangoutParticipant | null>(null);
   const chatScrollRef = useRef<ScrollView>(null);
+  const keyboardHeight = useKeyboardHeight();
+  const isKeyboardOpen = keyboardHeight > 0;
   const adConfig = services.ads.getAdUnitConfig();
   const topic = HANGOUT_TOPICS.find((t) => t.id === room.topic) ?? HANGOUT_TOPICS[0];
 
@@ -104,8 +107,13 @@ export function HangoutRoomScreen({
     <LinearGradient colors={['#1B4FB8', '#103582', '#0A225A']} style={styles.root}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={[
+            styles.flex,
+            Platform.OS === 'android' && keyboardHeight > 0
+              ? { paddingBottom: keyboardHeight }
+              : null,
+          ]}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           {/* Header */}
           <View style={styles.header}>
@@ -216,6 +224,7 @@ export function HangoutRoomScreen({
             <ScrollView
               ref={chatScrollRef}
               nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator
               contentContainerStyle={styles.chatLogContent}
             >
@@ -314,9 +323,11 @@ export function HangoutRoomScreen({
             </Pressable>
           </View>
 
-          <View style={styles.adWrap}>
-            <BannerAdSlot unitId={adConfig.bannerUnitId} isTestMode={adConfig.isTestMode} />
-          </View>
+          {!isKeyboardOpen ? (
+            <View style={styles.adWrap}>
+              <BannerAdSlot unitId={adConfig.bannerUnitId} isTestMode={adConfig.isTestMode} />
+            </View>
+          ) : null}
         </KeyboardAvoidingView>
 
         <PlayerPreviewModal

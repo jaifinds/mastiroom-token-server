@@ -65,7 +65,7 @@ export function JoinCodeModal({
               setCode(text.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6));
               setError(null);
             }}
-            placeholder="CHAI24"
+            placeholder="ABC123"
             placeholderTextColor={Colors.textMuted}
             autoCapitalize="characters"
             maxLength={6}
@@ -84,7 +84,7 @@ export function JoinCodeModal({
             }}
           />
 
-          {/* Active Mock Rooms */}
+          {/* Live Active Rooms (zero fake/mock rooms in production) */}
           {activeRooms.length > 0 ? (
             <View style={styles.roomsSection}>
               <Text style={[Typography.micro, styles.sectionTitle]}>ACTIVE PUBLIC ROOMS</Text>
@@ -112,7 +112,11 @@ export function JoinCodeModal({
                 </View>
               </ScrollView>
             </View>
-          ) : null}
+          ) : (
+            <Text style={[Typography.caption, styles.emptyRooms]}>
+              No other public rooms are waiting right now. Share a room code or create a new room!
+            </Text>
+          )}
         </View>
       </View>
     </Modal>
@@ -168,6 +172,11 @@ const styles = StyleSheet.create({
   },
   error: {
     color: Colors.dangerDark,
+  },
+  emptyRooms: {
+    color: Colors.textMuted,
+    textAlign: 'center',
+    paddingTop: Spacing.xs,
   },
   roomsSection: {
     gap: Spacing.xs,

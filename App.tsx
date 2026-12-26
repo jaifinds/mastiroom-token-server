@@ -42,6 +42,7 @@ function SpyVoiceApp() {
   const [modeJoinVisible, setModeJoinVisible] = useState(false);
   const [modeSubmitVisible, setModeSubmitVisible] = useState(false);
   const [modeEconomyVisible, setModeEconomyVisible] = useState(false);
+  const [openEconomyTrigger, setOpenEconomyTrigger] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -57,13 +58,18 @@ function SpyVoiceApp() {
     } else {
       setIsRestoringSession(false);
     }
-    // Request UMP consent status hook early before loading personalized ads
-    void services.ads.requestConsentIfRequired();
     return () => {
       active = false;
       unsub();
     };
   }, []);
+
+  // Only request UMP consent & preload rewarded ads AFTER sign-in / session restore settles
+  // so login screen never has overlapping consent/ad dialogs.
+  useEffect(() => {
+    if (isRestoringSession || !player) return;
+    void services.ads.requestConsentIfRequired();
+  }, [isRestoringSession, player]);
 
   const walletState = useWallet(player);
   const friendsState = useFriends(player);
@@ -227,6 +233,7 @@ function SpyVoiceApp() {
           room={game.room}
           privateState={game.privateState}
           voice={game.voice}
+          coinBalance={walletState.wallet.balance}
           honorToast={game.honorToast}
           friends={friendsState.friends}
           suggestedFriends={friendsState.suggested}
@@ -248,6 +255,16 @@ function SpyVoiceApp() {
           onSelectVoteTarget={game.selectVoteTarget}
           onConfirmVote={game.confirmPlayerVote}
           onPlayNextRound={game.playNextRound}
+          onJoinAnotherRoom={() => {
+            void game.joinAnotherRoom();
+          }}
+          onEarnCoinsFromResults={() => {
+            void game.leaveRoom().then(() => {
+              setShowModeSelect(false);
+              setShowVoiceRoomsHub(false);
+              setOpenEconomyTrigger((n) => n + 1);
+            });
+          }}
           onReturnToLobby={game.returnToLobbyFromResults}
           onRetryMicPermission={game.retryMicPermission}
           onAddFriend={handleAddFriend}
@@ -532,6 +549,7 @@ function SpyVoiceApp() {
         onSignOut={() => {
           void handleSignOut();
         }}
+        openEconomyTrigger={openEconomyTrigger}
       />
     </>
   );

@@ -273,15 +273,115 @@ function buildLiveKitDriver(): LiveKitClientDriver {
   };
 }
 
+function formatAdSdkError(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const rec = err as { code?: unknown; message?: unknown };
+    const code = typeof rec.code === 'string' ? rec.code.toLowerCase() : '';
+    const msg = typeof rec.message === 'string' ? rec.message : '';
+    if (code.includes('network') || msg.toLowerCase().includes('network')) {
+      return 'Network error loading ad — check your internet connection and tap Retry.';
+    }
+    if (code.includes('no-fill') || msg.toLowerCase().includes('no fill') || msg.toLowerCase().includes('no ad')) {
+      return 'No ad available from AdMob right now (no-fill). Tap Retry in a few seconds.';
+    }
+    if (msg) {
+      return `Ad unavailable (${msg}). Tap Retry in a few seconds.`;
+    }
+  }
+  return 'No ads available right now. Tap Retry in a few seconds.';
+}
+
 function buildAdMobDriver(): AdMobClientDriver {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const admob = require('react-native-google-mobile-ads') as typeof AdMobMod;
   let initialized = false;
+  let preloadedRewarded: AdMobMod.RewardedAd | null = null;
+  let preloadedUnitId: string | null = null;
+  let preloadPromise: Promise<boolean> | null = null;
+  let preloadUnsubs: Array<() => void> = [];
+  let lastLoadError = '';
+
+  const cleanupPreloadListeners = () => {
+    for (const unsub of preloadUnsubs) {
+      unsub();
+    }
+    preloadUnsubs = [];
+  };
 
   const ensureInitialized = async () => {
     if (initialized) return;
     await admob.default().initialize();
     initialized = true;
+  };
+
+  const attemptSinglePreload = (options: {
+    adUnitId: string;
+    nonPersonalizedOnly: boolean;
+  }): Promise<boolean> =>
+    new Promise<boolean>((resolve) => {
+      cleanupPreloadListeners();
+      const candidate = admob.RewardedAd.createForAdRequest(options.adUnitId, {
+        requestNonPersonalizedAdsOnly: options.nonPersonalizedOnly,
+      });
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(tid);
+        cleanupPreloadListeners();
+        if (ok) {
+          preloadedRewarded = candidate;
+          preloadedUnitId = options.adUnitId;
+          lastLoadError = '';
+        }
+        resolve(ok);
+      };
+
+      const tid = setTimeout(() => {
+        lastLoadError = 'Ad request timed out. Tap Retry.';
+        done(false);
+      }, 15_000);
+
+      preloadUnsubs.push(
+        candidate.addAdEventListener(admob.RewardedAdEventType.LOADED, () => done(true)),
+      );
+      preloadUnsubs.push(
+        candidate.addAdEventListener(admob.AdEventType.ERROR, (err) => {
+          lastLoadError = formatAdSdkError(err);
+          done(false);
+        }),
+      );
+      candidate.load();
+    });
+
+  const preloadRewarded = async (options: {
+    adUnitId: string;
+    nonPersonalizedOnly: boolean;
+  }): Promise<boolean> => {
+    await ensureInitialized();
+    if (preloadedRewarded && preloadedUnitId === options.adUnitId) {
+      return true;
+    }
+    if (preloadPromise) {
+      return preloadPromise;
+    }
+
+    preloadedRewarded = null;
+    preloadedUnitId = null;
+
+    preloadPromise = (async () => {
+      try {
+        const firstOk = await attemptSinglePreload(options);
+        if (firstOk) return true;
+        // One automatic short-backoff retry handles cold-start / transient network flakes
+        await new Promise((r) => setTimeout(r, 1200));
+        return await attemptSinglePreload(options);
+      } finally {
+        preloadPromise = null;
+      }
+    })();
+
+    return preloadPromise;
   };
 
   return {
@@ -305,13 +405,26 @@ function buildAdMobDriver(): AdMobClientDriver {
         canRequestPersonalizedAds: canPersonalize,
       };
     },
+    preloadRewarded,
     showRewarded: async ({ adUnitId, nonPersonalizedOnly }) => {
       await ensureInitialized();
-      return new Promise((resolve) => {
-        const rewarded = admob.RewardedAd.createForAdRequest(adUnitId, {
-          requestNonPersonalizedAdsOnly: nonPersonalizedOnly,
-        });
 
+      // Always await any in-flight preload instead of issuing a competing duplicate load!
+      if (!preloadedRewarded || preloadedUnitId !== adUnitId) {
+        const ok = await preloadRewarded({ adUnitId, nonPersonalizedOnly });
+        if (!ok || !preloadedRewarded) {
+          return {
+            status: 'no_ad',
+            errorMessage: lastLoadError || 'No ads available right now. Tap Retry shortly.',
+          };
+        }
+      }
+
+      const readyAd = preloadedRewarded;
+      preloadedRewarded = null;
+      preloadedUnitId = null;
+
+      return new Promise((resolve) => {
         let settled = false;
         let earnedReward = false;
         const rewardId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -320,6 +433,7 @@ function buildAdMobDriver(): AdMobClientDriver {
         const finish = (result: {
           status: 'rewarded' | 'dismissed' | 'no_ad' | 'error';
           rewardId?: string;
+          errorMessage?: string;
         }) => {
           if (settled) return;
           settled = true;
@@ -331,32 +445,37 @@ function buildAdMobDriver(): AdMobClientDriver {
         };
 
         const timeoutId = setTimeout(() => {
-          finish({ status: 'no_ad' });
-        }, 15_000);
+          finish({
+            status: 'error',
+            errorMessage: 'Ad display timed out. Please tap Retry.',
+          });
+        }, 60_000);
 
         unsubs.push(
-          rewarded.addAdEventListener(admob.RewardedAdEventType.LOADED, () => {
-            clearTimeout(timeoutId);
-            rewarded.show().catch(() => finish({ status: 'no_ad' }));
-          }),
-        );
-        unsubs.push(
-          rewarded.addAdEventListener(admob.RewardedAdEventType.EARNED_REWARD, () => {
+          readyAd.addAdEventListener(admob.RewardedAdEventType.EARNED_REWARD, () => {
             earnedReward = true;
           }),
         );
         unsubs.push(
-          rewarded.addAdEventListener(admob.AdEventType.CLOSED, () => {
+          readyAd.addAdEventListener(admob.AdEventType.CLOSED, () => {
             finish(earnedReward ? { status: 'rewarded', rewardId } : { status: 'dismissed' });
           }),
         );
         unsubs.push(
-          rewarded.addAdEventListener(admob.AdEventType.ERROR, () => {
-            finish({ status: 'no_ad' });
+          readyAd.addAdEventListener(admob.AdEventType.ERROR, (err) => {
+            finish({
+              status: 'no_ad',
+              errorMessage: formatAdSdkError(err),
+            });
           }),
         );
 
-        rewarded.load();
+        readyAd.show().catch((err) => {
+          finish({
+            status: 'error',
+            errorMessage: formatAdSdkError(err),
+          });
+        });
       });
     },
     showInterstitial: async ({ adUnitId, nonPersonalizedOnly }) => {

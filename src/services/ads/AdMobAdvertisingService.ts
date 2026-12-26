@@ -13,25 +13,30 @@ import type { AdMobClientDriver } from './admobTypes';
  * Production-ready Google AdMob + UMP Consent adapter.
  *
  * STRICT AD RULES:
- * - Reads `AD_UNITS` from `src/constants/adUnits.ts` (`__DEV__` auto-overrides to
- *   official Google TEST unit IDs so testing never triggers invalid-traffic flags).
- * - Checks UMP consent before requesting personalized ads.
+ * - Reads `AD_UNITS` from `src/constants/adUnits.ts` (`__DEV__` uses official Google TEST IDs).
+ * - Preloads rewarded ads after UMP consent and after every ad closes so watching is snappy.
  * - Fires `onRewardedEarned` ONLY on verified completion; returns `0` coins with exact
- *   messages on early cancel or load/network failure.
- * - Falls back cleanly to `fallback` (MockAdvertisingService) when unlinked.
+ *   user-facing errors on early cancel, no fill, or network/SDK errors.
+ * - When `strictProduction` is true, NEVER falls back to MockAdvertisingService.
  */
 export class AdMobAdvertisingService implements AdvertisingService {
   private readonly driver: AdMobClientDriver | null;
-  private readonly fallback: AdvertisingService;
+  private readonly fallback: AdvertisingService | null;
+  private readonly strictProduction: boolean;
   private consentState: AdConsentState = {
     status: 'unknown',
     canRequestPersonalizedAds: false,
   };
   private isShowing = false;
 
-  constructor(driver: AdMobClientDriver | null, fallback: AdvertisingService) {
+  constructor(
+    driver: AdMobClientDriver | null,
+    fallback: AdvertisingService | null,
+    strictProduction = false,
+  ) {
     this.driver = driver;
     this.fallback = fallback;
+    this.strictProduction = strictProduction;
   }
 
   getAdUnitConfig(): AdUnitConfig {
@@ -44,11 +49,19 @@ export class AdMobAdvertisingService implements AdvertisingService {
 
   async requestConsentIfRequired(): Promise<AdConsentState> {
     if (!this.driver) {
+      if (this.strictProduction || !this.fallback) {
+        this.consentState = {
+          status: 'declined',
+          canRequestPersonalizedAds: false,
+        };
+        return this.getConsentState();
+      }
       this.consentState = await this.fallback.requestConsentIfRequired();
       return this.getConsentState();
     }
     try {
       this.consentState = await this.driver.requestUmpConsent();
+      void this.preloadRewardedAd();
       return this.getConsentState();
     } catch {
       this.consentState = {
@@ -59,8 +72,20 @@ export class AdMobAdvertisingService implements AdvertisingService {
     }
   }
 
+  async preloadRewardedAd(): Promise<void> {
+    if (!this.driver?.preloadRewarded) return;
+    try {
+      await this.driver.preloadRewarded({
+        adUnitId: AD_UNITS.rewardedUnitId,
+        nonPersonalizedOnly: !this.consentState.canRequestPersonalizedAds,
+      });
+    } catch {
+      // Preload failure is surfaced cleanly when user taps Watch Ad
+    }
+  }
+
   setSimulatedNextOutcome(outcome: RewardedAdOutcomeHint): void {
-    this.fallback.setSimulatedNextOutcome?.(outcome);
+    this.fallback?.setSimulatedNextOutcome?.(outcome);
   }
 
   async showRewardedAd(
@@ -68,6 +93,15 @@ export class AdMobAdvertisingService implements AdvertisingService {
     options?: { onRewardedEarned?: (rewardId: string, coins: number) => void },
   ): Promise<RewardedAdResult> {
     if (!this.driver) {
+      if (this.strictProduction || !this.fallback) {
+        return {
+          status: 'error',
+          rewardCoins: 0,
+          rewardToken: null,
+          rewardId: null,
+          errorMessage: 'Ads SDK is unavailable in this build. Please try again later.',
+        };
+      }
       return this.fallback.showRewardedAd(expectedCoins, options);
     }
     if (this.isShowing) {
@@ -94,11 +128,11 @@ export class AdMobAdvertisingService implements AdvertisingService {
 
       if (result.status === 'no_ad' || result.status === 'error') {
         return {
-          status: 'no_ad',
+          status: result.status,
           rewardCoins: 0,
           rewardToken: null,
           rewardId: null,
-          errorMessage: AD_MESSAGES.noAdFound,
+          errorMessage: result.errorMessage ?? AD_MESSAGES.noAdFound,
         };
       }
 
@@ -108,7 +142,7 @@ export class AdMobAdvertisingService implements AdvertisingService {
           rewardCoins: 0,
           rewardToken: null,
           rewardId: null,
-          errorMessage: AD_MESSAGES.earlyDismiss,
+          errorMessage: result.errorMessage ?? AD_MESSAGES.earlyDismiss,
         };
       }
 
@@ -119,21 +153,25 @@ export class AdMobAdvertisingService implements AdvertisingService {
         rewardToken: `ad:${result.rewardId}`,
         rewardId: result.rewardId,
       };
-    } catch {
+    } catch (err) {
       return {
         status: 'no_ad',
         rewardCoins: 0,
         rewardToken: null,
         rewardId: null,
-        errorMessage: AD_MESSAGES.noAdFound,
+        errorMessage: err instanceof Error ? err.message : AD_MESSAGES.noAdFound,
       };
     } finally {
       this.isShowing = false;
+      void this.preloadRewardedAd();
     }
   }
 
   async showPostMatchInterstitial(): Promise<InterstitialAdResult> {
     if (!this.driver) {
+      if (this.strictProduction || !this.fallback) {
+        return { status: 'skipped' };
+      }
       return this.fallback.showPostMatchInterstitial();
     }
     if (this.isShowing) {

@@ -6,6 +6,7 @@ import type { FriendActionResult, FriendEntry } from '@/types';
  */
 export interface FriendsService {
   getFriends(): FriendEntry[];
+  hydrateForUser?(uid: string): Promise<void>;
   getSuggestedPlayers(): FriendEntry[];
   subscribe(listener: (friends: FriendEntry[]) => void): () => void;
   addFriendByTag(

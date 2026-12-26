@@ -1,8 +1,8 @@
 import type { CosmeticItem, LeaderboardEntry } from '@/types';
 
 export const STAKES_CONFIG = {
-  classic: { id: 'classic', label: 'Classic', entryFee: 5, prizeMultiplier: 6, description: 'Casual stake • 5 coins' },
-  ranked: { id: 'ranked', label: 'Ranked', entryFee: 10, prizeMultiplier: 6, description: 'Competitive stake • 10 coins' },
+  classic: { id: 'classic', label: 'Classic', entryFee: 5, prizeMultiplier: 2, description: '5c entry • Win 2x (10c) • Loss 0c' },
+  ranked: { id: 'ranked', label: 'Ranked', entryFee: 10, prizeMultiplier: 2, description: '10c entry • Win 2x (20c) • Loss 0c' },
 } as const;
 
 export const REWARDED_AD_STREAK_CONFIG = {
@@ -13,18 +13,19 @@ export const REWARDED_AD_STREAK_CONFIG = {
 } as const;
 
 export const ECONOMY_CONFIG = {
-  startingBalance: 100,
-  dailyCheckInReward: 25,
-  dailyStreakBonus: 10,
+  startingBalance: 20,
+  dailyCheckInReward: 15,
+  dailyStreakBonus: 5,
   rewardedAdCoins: REWARDED_AD_STREAK_CONFIG.rewardsByStep[0],
   classicEntryFee: STAKES_CONFIG.classic.entryFee,
   rankedEntryFee: STAKES_CONFIG.ranked.entryFee,
   rankedPrizePool: STAKES_CONFIG.ranked.entryFee * STAKES_CONFIG.ranked.prizeMultiplier,
-  quickCivilianWinReward: 10,
-  quickSpyWinReward: 20,
-  quickParticipationReward: 2,
-  rankedCivilianWinReward: 20,
-  rankedSpyWinReward: 40,
+  // Strict 2x entry win payout, 0 coins on loss (zero consolation refund)
+  quickCivilianWinReward: STAKES_CONFIG.classic.entryFee * 2,
+  quickSpyWinReward: STAKES_CONFIG.classic.entryFee * 2,
+  quickParticipationReward: 0,
+  rankedCivilianWinReward: STAKES_CONFIG.ranked.entryFee * 2,
+  rankedSpyWinReward: STAKES_CONFIG.ranked.entryFee * 2,
 } as const;
 
 export const GAME_ROOM_CONFIG = {

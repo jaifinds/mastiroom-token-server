@@ -93,15 +93,23 @@ export function PlayerSlot({
         </View>
       ) : null}
 
-      {/* Avatar circle area */}
+      {/* Avatar circle area: during active voting, tapping DP selects vote target directly */}
       <Pressable
         onPress={(e) => {
           e.stopPropagation();
-          onAvatarPress();
+          if (canSelectToVote) {
+            onPress();
+          } else {
+            onAvatarPress();
+          }
         }}
         hitSlop={6}
         accessibilityRole="button"
-        accessibilityLabel={`View ${player.displayName}'s profile`}
+        accessibilityLabel={
+          canSelectToVote
+            ? `Vote for ${player.displayName}`
+            : `View ${player.displayName}'s profile`
+        }
         style={styles.avatarWrap}
       >
         {/* Outer soft speaking halo */}
@@ -172,6 +180,20 @@ export function PlayerSlot({
           {player.displayName}
           {isLocal ? ' (You)' : ''}
         </Text>
+        {canSelectToVote ? (
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              onAvatarPress();
+            }}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={`Info for ${player.displayName}`}
+            style={styles.infoBtn}
+          >
+            <Ionicons name="information-circle-outline" size={13} color="#BAE6FD" />
+          </Pressable>
+        ) : null}
       </View>
 
       {!player.isConnected ? (
@@ -350,7 +372,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 3,
     marginTop: 2,
-    maxWidth: 82,
+    maxWidth: 88,
+  },
+  infoBtn: {
+    marginLeft: 1,
   },
   nameText: {
     color: '#FFFFFF',

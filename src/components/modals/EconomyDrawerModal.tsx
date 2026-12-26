@@ -3,6 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { AppButton } from '@/components/ui';
 import { ECONOMY_CONFIG, REWARDED_AD_STREAK_CONFIG } from '@/constants';
+import { services } from '@/services/ServiceContainer';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
 import type { CoinWalletState, CosmeticItem } from '@/types';
 
@@ -50,6 +51,7 @@ export function EconomyDrawerModal({
   React.useEffect(() => {
     if (visible) {
       setTab(initialTab);
+      void services.ads.preloadRewardedAd?.();
     }
   }, [initialTab, visible]);
 
@@ -219,12 +221,14 @@ export function EconomyDrawerModal({
                   <AppButton
                     label={
                       isAdLoading
-                        ? 'Loading Ad...'
+                        ? 'Loading Video Ad...'
                         : isAdOnStreakCooldown
                           ? `Cooldown (${adWaitSecondsLeft}s)`
                           : adWaitSecondsLeft > 0
                             ? `Next Ad Ready (${adWaitSecondsLeft}s)`
-                            : `Watch Ad ${adStreakCount + 1}/${REWARDED_AD_STREAK_CONFIG.maxAdsPerStreak} (+${nextAdRewardCoins}c)`
+                            : feedback?.kind === 'error'
+                              ? `Retry Ad ${adStreakCount + 1}/${REWARDED_AD_STREAK_CONFIG.maxAdsPerStreak} (+${nextAdRewardCoins}c)`
+                              : `Watch Ad ${adStreakCount + 1}/${REWARDED_AD_STREAK_CONFIG.maxAdsPerStreak} (+${nextAdRewardCoins}c)`
                     }
                     variant={isAdOnStreakCooldown ? 'secondary' : 'gold'}
                     loading={isAdLoading}

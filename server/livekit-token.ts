@@ -1,11 +1,12 @@
 /**
  * Standalone LiveKit Audio-Only Token Endpoint (SERVER-ONLY).
  *
- * Ready for FREE deployment on Render, Railway, or Vercel Serverless Functions.
+ * Ready for FREE deployment on Vercel Serverless Functions (`api/livekit-token.ts`, `api/health.ts`),
+ * Render, or Railway.
  * NEVER import this file into the React Native client or expose LIVEKIT_API_SECRET
  * in any EXPO_PUBLIC_* variable.
  *
- * Project: SpyVoice (p_67rps8dczbw) | Region: EU Frankfurt | Codec: Opus + Audio RED
+ * Project: MastiRoom / SpyVoice (p_67rps8dczbw) | Region: EU Frankfurt | Codec: Opus + Audio RED
  */
 import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
@@ -17,12 +18,21 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 
 const requestBuckets = new Map<string, number[]>();
 
-function assertServerEnv(): { url: string; apiKey: string; apiSecret: string } {
+export function getMissingServerEnv(): string[] {
+  const missing: string[] = [];
   for (const key of REQUIRED_ENV) {
     const val = process.env[key];
     if (!val || val.trim().length === 0) {
-      throw new Error(`Missing required server environment variable: ${key}`);
+      missing.push(key);
     }
+  }
+  return missing;
+}
+
+function assertServerEnv(): { url: string; apiKey: string; apiSecret: string } {
+  const missing = getMissingServerEnv();
+  if (missing.length > 0) {
+    throw new Error(`Missing required server environment variable(s): ${missing.join(', ')}`);
   }
   return {
     url: process.env.LIVEKIT_URL!.trim(),
@@ -83,12 +93,12 @@ export function sanitizeTokenInput(req: LiveKitTokenRequest): {
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '')
-    .slice(0, 24);
+    .slice(0, 32);
   const identity = stripCtrl(req.participantIdentity)
     .trim()
     .replace(/[^a-zA-Z0-9_.:-]/g, '')
     .slice(0, 64);
-  const name = stripCtrl(req.participantName).trim().slice(0, 32) || 'SpyPlayer';
+  const name = stripCtrl(req.participantName).trim().slice(0, 32) || 'Player';
 
   if (room.length < 4 || identity.length < 2) {
     throw new Error('Invalid roomName (min 4 chars) or participantIdentity (min 2 chars).');
@@ -133,10 +143,81 @@ export function mintLiveKitAudioToken(req: LiveKitTokenRequest): string {
   return `${signingInput}.${base64Url(signature)}`;
 }
 
+function sendJson(res: ServerResponse, status: number, body: Record<string, unknown>): void {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+function readJsonBody(
+  req: IncomingMessage & { body?: unknown },
+): Promise<Partial<LiveKitTokenRequest>> {
+  // Vercel Serverless Functions often pre-parse req.body before calling the handler.
+  if (req.body !== undefined && req.body !== null) {
+    if (typeof req.body === 'string') {
+      return Promise.resolve(JSON.parse(req.body) as Partial<LiveKitTokenRequest>);
+    }
+    if (typeof req.body === 'object') {
+      return Promise.resolve(req.body as Partial<LiveKitTokenRequest>);
+    }
+  }
+
+  return new Promise((resolve, reject) => {
+    let rawBody = '';
+    let settled = false;
+
+    req.on('data', (chunk) => {
+      if (settled) return;
+      rawBody += String(chunk);
+      if (rawBody.length > 8192) {
+        settled = true;
+        reject(new Error('Request body too large.'));
+        req.destroy();
+      }
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      if (!rawBody.trim()) {
+        reject(new Error('Empty JSON request body.'));
+        return;
+      }
+      try {
+        resolve(JSON.parse(rawBody) as Partial<LiveKitTokenRequest>);
+      } catch {
+        reject(new Error('Invalid JSON payload.'));
+      }
+    });
+
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+  });
+}
+
+function normalizePathname(rawUrl: string | undefined): string {
+  try {
+    const parsed = new URL(rawUrl ?? '/', 'http://localhost');
+    const trimmed = parsed.pathname.replace(/\/+$/, '');
+    return trimmed || '/';
+  } catch {
+    return '/';
+  }
+}
+
 /**
  * Universal Node / Render / Railway / Vercel HTTP request handler.
+ * Handles:
+ * - OPTIONS * (CORS preflight) -> 204
+ * - GET / | /health | /api/health | /api/livekit-token -> 200 health JSON
+ * - POST /api/livekit-token | / -> 200 { token, serverUrl }
  */
-export function handleRequest(req: IncomingMessage, res: ServerResponse): void {
+export function handleRequest(
+  req: IncomingMessage & { body?: unknown },
+  res: ServerResponse,
+): void {
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Access-Control-Allow-Origin', process.env.ALLOWED_ORIGIN ?? '*');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -148,40 +229,56 @@ export function handleRequest(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
 
-  if (req.method === 'GET' && req.url === '/health') {
-    res.writeHead(200);
-    res.end(JSON.stringify({ ok: true, service: 'spyvoice-livekit-token' }));
+  const pathname = normalizePathname(req.url);
+  const isHealthRoute =
+    pathname === '/' ||
+    pathname === '/health' ||
+    pathname === '/api/health' ||
+    pathname === '/api/livekit-token';
+
+  if (req.method === 'GET' && isHealthRoute) {
+    const missingEnv = getMissingServerEnv();
+    sendJson(res, 200, {
+      ok: true,
+      service: 'mastiroom-livekit-token',
+      endpoint: '/api/livekit-token',
+      envConfigured: missingEnv.length === 0,
+      missingEnv,
+    });
     return;
   }
 
-  if (req.method !== 'POST' || req.url !== '/api/livekit-token') {
-    res.writeHead(404);
-    res.end(JSON.stringify({ error: 'Not found' }));
+  const isTokenRoute = pathname === '/api/livekit-token' || pathname === '/';
+  if (!isTokenRoute) {
+    sendJson(res, 404, { error: `Route not found: ${pathname}` });
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: `Method ${req.method ?? 'UNKNOWN'} not allowed. Use POST.` });
+    return;
+  }
+
+  const missingEnv = getMissingServerEnv();
+  if (missingEnv.length > 0) {
+    sendJson(res, 503, {
+      error: `Token server is missing environment variable(s): ${missingEnv.join(', ')}`,
+    });
     return;
   }
 
   const forwarded = req.headers['x-forwarded-for'];
   const clientIp = Array.isArray(forwarded)
     ? forwarded[0]
-    : (forwarded?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown');
+    : (forwarded?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown');
 
   if (!checkTokenRateLimit(`ip:${clientIp}`)) {
-    res.writeHead(429);
-    res.end(JSON.stringify({ error: 'Too many token requests. Try again shortly.' }));
+    sendJson(res, 429, { error: 'Too many token requests. Try again shortly.' });
     return;
   }
 
-  let rawBody = '';
-  req.on('data', (chunk) => {
-    rawBody += String(chunk);
-    if (rawBody.length > 4096) {
-      req.destroy();
-    }
-  });
-
-  req.on('end', () => {
-    try {
-      const parsed = JSON.parse(rawBody) as Partial<LiveKitTokenRequest>;
+  void readJsonBody(req)
+    .then((parsed) => {
       const { url } = assertServerEnv();
       const token = mintLiveKitAudioToken({
         roomName: String(parsed.roomName ?? ''),
@@ -189,23 +286,21 @@ export function handleRequest(req: IncomingMessage, res: ServerResponse): void {
         participantName: String(parsed.participantName ?? ''),
         canPublish: parsed.canPublish !== false,
       });
-      res.writeHead(200);
-      res.end(JSON.stringify({ token, serverUrl: url }));
-    } catch (err) {
-      res.writeHead(400);
-      res.end(
-        JSON.stringify({
-          error: err instanceof Error ? err.message : 'Unable to mint LiveKit token.',
-        }),
-      );
-    }
-  });
+      sendJson(res, 200, { token, serverUrl: url });
+    })
+    .catch((err) => {
+      sendJson(res, 400, {
+        error: err instanceof Error ? err.message : 'Unable to mint LiveKit token.',
+      });
+    });
 }
+
+export default handleRequest;
 
 if (typeof require !== 'undefined' && require.main === module) {
   const port = Number(process.env.PORT ?? 8787);
   const server = http.createServer(handleRequest);
   server.listen(port, () => {
-    console.warn(`SpyVoice LiveKit token server listening on :${port}/api/livekit-token`);
+    console.warn(`MastiRoom LiveKit token server listening on :${port}/api/livekit-token`);
   });
 }

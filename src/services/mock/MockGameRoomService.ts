@@ -46,7 +46,10 @@ export class MockGameRoomService implements GameRoomService {
   private honorListeners = new Map<string, Set<HonorListener>>();
   private honorTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  constructor(seedRooms = true) {
+  private readonly fillWithBots: boolean;
+
+  constructor(seedRooms = true, fillWithBots = true) {
+    this.fillWithBots = fillWithBots;
     if (seedRooms) {
       this.seedMockPublicRooms();
     }
@@ -188,25 +191,27 @@ export class MockGameRoomService implements GameRoomService {
       isBot: false,
     };
 
-    const botPlayers: RoomPlayer[] = MOCK_BOTS.slice(0, botCount).map((bot, idx) => ({
-      id: bot.id,
-      playerTag: bot.playerTag,
-      displayName: bot.displayName,
-      avatarId: bot.avatarId,
-      dpUri: null,
-      badgeId: bot.badgeId,
-      rank: bot.rank,
-      level: bot.level,
-      seatIndex: idx + 1,
-      isHost: false,
-      isReady: true,
-      isSpeaking: false,
-      isMuted: false,
-      isConnected: true,
-      hasVotedCategory: false,
-      hasVotedPlayer: false,
-      isBot: true,
-    }));
+    const botPlayers: RoomPlayer[] = this.fillWithBots
+      ? MOCK_BOTS.slice(0, botCount).map((bot, idx) => ({
+          id: bot.id,
+          playerTag: bot.playerTag,
+          displayName: bot.displayName,
+          avatarId: bot.avatarId,
+          dpUri: null,
+          badgeId: bot.badgeId,
+          rank: bot.rank,
+          level: bot.level,
+          seatIndex: idx + 1,
+          isHost: false,
+          isReady: true,
+          isSpeaking: false,
+          isMuted: false,
+          isConnected: true,
+          hasVotedCategory: false,
+          hasVotedPlayer: false,
+          isBot: true,
+        }))
+      : [];
 
     const players = [hostPlayer, ...botPlayers];
 
@@ -218,7 +223,7 @@ export class MockGameRoomService implements GameRoomService {
       isPrivate: input.isPrivate,
       ownerPlayerId: hostPlayer.id,
       entryFee: input.entryFee,
-      prizePool: input.entryFee * clampedTotal,
+      prizePool: input.entryFee * (this.fillWithBots ? clampedTotal : players.length),
       phase: 'LOBBY',
       roundNumber: 1,
       players,
@@ -233,10 +238,12 @@ export class MockGameRoomService implements GameRoomService {
           'system',
           `Room ${roomCode} created (${input.isWordlessSpy ? 'WORDLESS SPY' : input.mode.toUpperCase()} • ${players.length}/6 players).`,
         ),
-        makeLog('join', `${hostPlayer.displayName} is the room owner (seat 1).`),
+        makeLog('join', `${hostPlayer.displayName} joined (seat 1).`),
         makeLog(
           'join',
-          `${botPlayers.length} players ready. Owner can start anytime with 3–6 ready players!`,
+          this.fillWithBots
+            ? `${botPlayers.length} players ready. Tap Ready to start with 3–6 players!`
+            : `Share code ${roomCode} — waiting for at least 3 players to join and tap Ready.`,
         ),
       ],
       results: null,

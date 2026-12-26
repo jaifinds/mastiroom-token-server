@@ -17,6 +17,7 @@ export type HonorListener = (announcement: HonorAnnouncement) => void;
 export interface GameRoomService {
   createRoom(input: CreateRoomInput): Promise<RoomPublicState>;
   listActiveRooms(): ActiveRoomSummary[];
+  refreshActiveRooms?(): Promise<ActiveRoomSummary[]>;
   joinRoomByCode(
     roomCode: string,
     player: CreateRoomInput['host'],

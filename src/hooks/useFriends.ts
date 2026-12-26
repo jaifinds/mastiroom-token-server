@@ -25,6 +25,12 @@ export function useFriends(player: PlayerProfile | null) {
     };
   }, []);
 
+  // Hydrate real Firestore friends & registered players when authenticated user changes
+  useEffect(() => {
+    if (!player?.id) return;
+    void services.friends.hydrateForUser?.(player.id);
+  }, [player?.id]);
+
   const clearFeedback = useCallback(() => setFeedback(null), []);
 
   const addFriendByTag = useCallback(

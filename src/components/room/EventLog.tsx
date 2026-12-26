@@ -48,6 +48,7 @@ export function EventLog({ entries }: EventLogProps) {
         ref={scrollRef}
         showsVerticalScrollIndicator
         nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
       >
         {entries.length === 0 ? (

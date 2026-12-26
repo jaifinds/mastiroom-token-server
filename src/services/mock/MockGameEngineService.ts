@@ -523,7 +523,8 @@ export class MockGameEngineService implements GameEngineService {
     const isRanked = current.mode === 'ranked';
     const playerReveals: RevealedPlayerWord[] = current.players.map((p) => {
       const isSpy = p.id === secret.spyPlayerId;
-      let coinReward: number = ECONOMY_CONFIG.quickParticipationReward;
+      // Strict 2x win payout, 0 coins on loss (zero consolation/refund)
+      let coinReward = 0;
       if (spyCaught && !isSpy) {
         coinReward = isRanked
           ? ECONOMY_CONFIG.rankedCivilianWinReward
@@ -532,8 +533,6 @@ export class MockGameEngineService implements GameEngineService {
         coinReward = isRanked
           ? ECONOMY_CONFIG.rankedSpyWinReward
           : ECONOMY_CONFIG.quickSpyWinReward;
-      } else if (isRanked) {
-        coinReward = 0;
       }
       return {
         playerId: p.id,
@@ -572,7 +571,7 @@ export class MockGameEngineService implements GameEngineService {
       isTie: tally.isTie,
       votes,
       playerReveals,
-      localPlayerReward: localReveal?.coinReward ?? ECONOMY_CONFIG.quickParticipationReward,
+      localPlayerReward: localReveal?.coinReward ?? 0,
       localPlayerWon,
       localPlayerXpEarned,
     };

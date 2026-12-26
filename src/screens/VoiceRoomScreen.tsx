@@ -31,7 +31,7 @@ import {
   WordRevealOverlay,
 } from '@/components/modals';
 import { BannerAdSlot } from '@/components/ui';
-import { useCountdown, type LevelUpFeedback } from '@/hooks';
+import { useCountdown, useKeyboardHeight, type LevelUpFeedback } from '@/hooks';
 import { INPUT_LIMITS } from '@/security';
 import { services } from '@/services/ServiceContainer';
 import { Colors, Radii, Shadows, Spacing, Typography } from '@/theme';
@@ -57,6 +57,7 @@ interface VoiceRoomScreenProps {
   room: RoomPublicState;
   privateState: PrivatePlayerState | null;
   voice: VoiceRoomState;
+  coinBalance: number;
   honorToast: HonorAnnouncement | null;
   friends: FriendEntry[];
   suggestedFriends: FriendEntry[];
@@ -78,6 +79,8 @@ interface VoiceRoomScreenProps {
   onSelectVoteTarget: (targetId: string) => void;
   onConfirmVote: () => void;
   onPlayNextRound: () => void;
+  onJoinAnotherRoom: () => void;
+  onEarnCoinsFromResults: () => void;
   onReturnToLobby: () => void;
   onRetryMicPermission: () => void;
   onAddFriend: (tagOrId: string) => void;
@@ -100,6 +103,7 @@ export function VoiceRoomScreen({
   room,
   privateState,
   voice,
+  coinBalance,
   honorToast,
   friends,
   suggestedFriends,
@@ -121,6 +125,8 @@ export function VoiceRoomScreen({
   onSelectVoteTarget,
   onConfirmVote,
   onPlayNextRound,
+  onJoinAnotherRoom,
+  onEarnCoinsFromResults,
   onReturnToLobby,
   onRetryMicPermission,
   onAddFriend,
@@ -139,6 +145,8 @@ export function VoiceRoomScreen({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const emojiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const secondsLeft = useCountdown(room.phaseDeadlineMs);
+  const keyboardHeight = useKeyboardHeight();
+  const isKeyboardOpen = keyboardHeight > 0;
   const adConfig = services.ads.getAdUnitConfig();
 
   useEffect(() => {
@@ -244,8 +252,13 @@ export function VoiceRoomScreen({
 
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={[
+            styles.flex,
+            Platform.OS === 'android' && keyboardHeight > 0
+              ? { paddingBottom: keyboardHeight }
+              : null,
+          ]}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <HonorEntryToast announcement={honorToast} />
 
@@ -478,10 +491,12 @@ export function VoiceRoomScreen({
             </Pressable>
           </View>
 
-          {/* Persistent 24/7 Banner Ad Slot */}
-          <View style={styles.adWrap}>
-            <BannerAdSlot unitId={adConfig.bannerUnitId} isTestMode={adConfig.isTestMode} />
-          </View>
+          {/* Persistent Banner Ad Slot (temporarily yields only while soft keyboard is open) */}
+          {!isKeyboardOpen ? (
+            <View style={styles.adWrap}>
+              <BannerAdSlot unitId={adConfig.bannerUnitId} isTestMode={adConfig.isTestMode} />
+            </View>
+          ) : null}
         </KeyboardAvoidingView>
 
         <CategoryVoteModal
@@ -504,10 +519,15 @@ export function VoiceRoomScreen({
           visible={room.phase === 'RESULTS'}
           results={room.results}
           localPlayerId={player.id}
+          entryFee={room.entryFee}
+          coinBalance={coinBalance}
+          statusMessage={errorMessage}
           levelUpFeedback={levelUpFeedback}
           isBusy={isTransitioning}
           isInterstitialShowing={isInterstitialShowing}
           onPlayNextRound={onPlayNextRound}
+          onJoinAnotherRoom={onJoinAnotherRoom}
+          onEarnCoins={onEarnCoinsFromResults}
           onReturnToLobby={onReturnToLobby}
         />
 

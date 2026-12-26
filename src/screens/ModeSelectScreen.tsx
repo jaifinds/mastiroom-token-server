@@ -304,7 +304,7 @@ export function ModeSelectScreen({
                       <Text style={[Typography.cardTitle, styles.stakeName]}>{cfg.label}</Text>
                       <Text style={[Typography.caption, styles.stakeSub]}>
                         {affordable
-                          ? `Entry fee: ${cfg.entryFee} Coins`
+                          ? cfg.description
                           : `Need ${cfg.entryFee} Coins — tap to Earn Coins`}
                       </Text>
                     </View>

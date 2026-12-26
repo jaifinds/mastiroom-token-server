@@ -2,6 +2,8 @@ import { ENV_CONFIG } from '@/config';
 import { AdMobAdvertisingService, type AdMobClientDriver } from '@/services/ads';
 import {
   FirebaseAuthenticationService,
+  FirebaseCoinEconomyService,
+  FirebaseFriendsService,
   FirebaseGameRoomService,
   FirebaseHangoutVoiceRoomService,
   FirebaseWordSubmissionService,
@@ -51,19 +53,20 @@ export interface ServiceContainer {
 }
 
 /**
- * Single Dependency Injection swap point for SpyVoice.
+ * Single Dependency Injection swap point for MastiRoom.
  *
- * - Default (Expo Go / Jest / EXPO_PUBLIC_USE_MOCK_SERVICES=true): uses offline Mock services.
- * - Production EAS build: pass native drivers via `registerProductionDrivers(...)` to activate
- *   Firebase Auth/Firestore, LiveKit audio-only voice, and AdMob + UMP consent with automatic
- *   graceful fallback if any SDK is unavailable.
+ * - Development / Jest (`EXPO_PUBLIC_USE_MOCK_SERVICES=true`): uses offline Mock services.
+ * - Production (`EXPO_PUBLIC_USE_MOCK_SERVICES=false`): wires real Firebase Auth/Firestore,
+ *   real Firestore Friends & Economy & Hangout rooms, ZERO seeded rooms, ZERO bot auto-fill,
+ *   strict LiveKit audio-only voice, and strict Google AdMob + UMP consent.
  */
 export function createServiceContainer(
   drivers: ProductionNativeDrivers = {},
   useMock: boolean = ENV_CONFIG.useMockServices,
 ): ServiceContainer {
   const mockAuth = new MockAuthenticationService();
-  const mockRoom = new MockGameRoomService(useMock);
+  // When useMock=false: seedRooms=false AND fillWithBots=false (zero fake rooms, zero fake players!)
+  const mockRoom = new MockGameRoomService(useMock, useMock);
   const mockHangout = new MockHangoutVoiceRoomService(useMock);
   const mockVoice = new MockVoiceRoomService();
   const mockAds = new MockAdvertisingService();
@@ -75,7 +78,7 @@ export function createServiceContainer(
           drivers.firebase,
           mockAuth,
           drivers.googleIdTokenProvider,
-          !useMock,
+          true,
         )
       : mockAuth;
 
@@ -89,31 +92,39 @@ export function createServiceContainer(
       ? new FirebaseHangoutVoiceRoomService(drivers.firebase.firestore)
       : mockHangout;
 
+  const friends: FriendsService =
+    !useMock && drivers.firebase
+      ? new FirebaseFriendsService(drivers.firebase.firestore)
+      : new MockFriendsService();
+
+  const economy: CoinEconomyService =
+    !useMock && drivers.firebase
+      ? new FirebaseCoinEconomyService(drivers.firebase.firestore)
+      : new MockCoinEconomyService();
+
   const submissions: WordSubmissionService =
     !useMock && drivers.firebase
       ? new FirebaseWordSubmissionService(drivers.firebase.firestore, mockSubmissions)
       : mockSubmissions;
 
   const voice: VoiceRoomService =
-    !useMock && drivers.livekit
+    !useMock
       ? new LiveKitVoiceRoomService({
-          driver: drivers.livekit,
+          driver: drivers.livekit ?? null,
           fallback: mockVoice,
           getAuthToken: drivers.firebase
             ? () => drivers.firebase!.auth.getIdToken()
             : undefined,
-          strictProduction: !useMock,
+          strictProduction: true,
         })
       : mockVoice;
 
   const ads: AdvertisingService =
-    !useMock && drivers.admob
-      ? new AdMobAdvertisingService(drivers.admob, mockAds)
+    !useMock
+      ? new AdMobAdvertisingService(drivers.admob ?? null, null, true)
       : mockAds;
 
-  const friends = new MockFriendsService();
   const engine = new MockGameEngineService(room);
-  const economy = new MockCoinEconomyService();
 
   return { auth, friends, room, hangout, engine, voice, economy, ads, submissions };
 }
@@ -121,8 +132,7 @@ export function createServiceContainer(
 export const services: ServiceContainer = createServiceContainer();
 
 /**
- * Call once from an EAS dev/prod entrypoint after installing native SDKs to swap
- * active service implementations in place.
+ * Called once from App.tsx on production startup (`EXPO_PUBLIC_USE_MOCK_SERVICES=false`).
  */
 export function registerProductionDrivers(drivers: ProductionNativeDrivers): void {
   const next = createServiceContainer(drivers, false);

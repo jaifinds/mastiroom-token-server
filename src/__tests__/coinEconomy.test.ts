@@ -1,5 +1,9 @@
-import { ECONOMY_CONFIG } from '@/constants';
-import { MockCoinEconomyService } from '@/services/mock';
+import { ECONOMY_CONFIG, STAKES_CONFIG } from '@/constants';
+import {
+  MockCoinEconomyService,
+  MockGameEngineService,
+  MockGameRoomService,
+} from '@/services/mock';
 
 describe('CoinEconomyService Security & Validation', () => {
   it('prevents double daily check-in claims on the same date', async () => {
@@ -69,5 +73,48 @@ describe('CoinEconomyService Security & Validation', () => {
     const equipUnowned = await economy.equipCosmetic('bd-crown');
     expect(equipUnowned.ok).toBe(false);
     expect(equipUnowned.errorCode).toBe('NOT_OWNED');
+  });
+
+  it('enforces strict 2x win payout, 0 coins on loss, and low starting balance (20c)', async () => {
+    expect(ECONOMY_CONFIG.startingBalance).toBe(20);
+    expect(ECONOMY_CONFIG.quickParticipationReward).toBe(0);
+    expect(ECONOMY_CONFIG.quickCivilianWinReward).toBe(STAKES_CONFIG.classic.entryFee * 2);
+    expect(ECONOMY_CONFIG.quickSpyWinReward).toBe(STAKES_CONFIG.classic.entryFee * 2);
+    expect(ECONOMY_CONFIG.rankedCivilianWinReward).toBe(STAKES_CONFIG.ranked.entryFee * 2);
+    expect(ECONOMY_CONFIG.rankedSpyWinReward).toBe(STAKES_CONFIG.ranked.entryFee * 2);
+    expect(ECONOMY_CONFIG.rankedPrizePool).toBe(20);
+
+    // Classic 5c entry: winners get 10c (2x), losers get strictly 0c
+    const roomSvc = new MockGameRoomService();
+    const engine = new MockGameEngineService(roomSvc, () => 0.0);
+    const room = await roomSvc.createRoom({
+      mode: 'ranked',
+      stake: 'ranked',
+      isPrivate: false,
+      entryFee: STAKES_CONFIG.ranked.entryFee,
+      targetPlayerCount: 4,
+      host: {
+        id: 'local-u1',
+        playerTag: 'SPY-1001',
+        displayName: 'Host',
+        avatarId: 'av-sky',
+        badgeId: 'bd-mic',
+        rank: 'Gold',
+        level: 1,
+      },
+    });
+    await roomSvc.setPlayerReady(room.roomId, 'local-u1', true);
+    await engine.startCategoryVote(room.roomId);
+    await engine.castCategoryVote(room.roomId, 'local-u1', 'food');
+    await engine.beginDiscussion(room.roomId);
+    await engine.beginPlayerVote(room.roomId);
+    await engine.castPlayerVote(room.roomId, 'local-u1', room.players[1].id);
+    const { results } = await engine.finalizePlayerVote(room.roomId, 'local-u1');
+
+    for (const reveal of results.playerReveals) {
+      const won = results.spyCaught ? !reveal.isSpy : reveal.isSpy;
+      expect(reveal.coinReward).toBe(won ? 20 : 0);
+    }
+    expect(results.localPlayerReward).toBe(results.localPlayerWon ? 20 : 0);
   });
 });

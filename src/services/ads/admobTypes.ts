@@ -7,10 +7,15 @@ import type { AdConsentState } from '@/types';
 export interface AdMobRewardedShowResult {
   status: 'rewarded' | 'dismissed' | 'no_ad' | 'error';
   rewardId?: string;
+  errorMessage?: string;
 }
 
 export interface AdMobClientDriver {
   requestUmpConsent(): Promise<AdConsentState>;
+  preloadRewarded?(options: {
+    adUnitId: string;
+    nonPersonalizedOnly: boolean;
+  }): Promise<boolean>;
   showRewarded(options: {
     adUnitId: string;
     nonPersonalizedOnly: boolean;

@@ -27,6 +27,13 @@ interface LoginScreenProps {
   onPhoneOtpLogin: (phone: string, otp: string) => void;
 }
 
+/**
+ * Polished MastiRoom Login Screen:
+ * - Mascot logo + bold "MastiRoom" + golden tagline "Dimag Lagao, Games Khelo!"
+ * - Primary elevated Google Sign-In CTA right at the top.
+ * - Clean optional Guest Quick Play (empty input, grey "Type your username here" placeholder).
+ * - Clear loading locks & dismissible inline error banner (no stacked welcome popups).
+ */
 export function LoginScreen({
   isLoading,
   errorMessage,
@@ -43,9 +50,13 @@ export function LoginScreen({
 
   const activeError = localError ?? errorMessage;
 
-  const handlePhoneSubmit = () => {
+  const dismissError = () => {
     setLocalError(null);
     onClearError();
+  };
+
+  const handlePhoneSubmit = () => {
+    dismissError();
     const digits = phone.replace(/\D/g, '');
     if (digits.length < 10) {
       setLocalError('Enter a valid 10-digit mobile number.');
@@ -60,71 +71,124 @@ export function LoginScreen({
 
   return (
     <LinearGradient
-      colors={[Colors.roomGradientTop, Colors.roomGradientMid, Colors.roomGradientBottom]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
+      colors={['#2563EB', '#1844B0', '#0D276E']}
+      start={{ x: 0.2, y: 0 }}
+      end={{ x: 0.8, y: 1 }}
       style={styles.gradient}
     >
+      {/* Subtle decorative orbs */}
+      <View style={styles.orbTop} pointerEvents="none" />
+      <View style={styles.orbBottom} pointerEvents="none" />
+
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
           style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <ScrollView
             contentContainerStyle={styles.scroll}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {/* Brand Header */}
+            {/* Brand Hero */}
             <View style={styles.brand}>
               <View style={styles.logoBadge}>
                 <Image source={APP_LOGO} style={styles.logoImg} resizeMode="cover" />
               </View>
-              <Text style={[Typography.heroTitle, styles.brandTitle]}>MastiRoom</Text>
-              <Text style={[Typography.bodyBold, styles.brandSub]}>
-                Dimag Lagao, Games Khelo!
-              </Text>
+              <Text style={styles.brandTitle}>MastiRoom</Text>
+              <View style={styles.taglinePill}>
+                <Text style={styles.taglineText}>Dimag Lagao, Games Khelo!</Text>
+              </View>
             </View>
 
-            {/* Auth Card */}
+            {/* Sign-in Card */}
             <View style={[styles.card, Shadows.hero]}>
-              <Text style={[Typography.screenTitle, styles.cardTitle]}>Sign in to Play</Text>
-              <Text style={[Typography.caption, styles.cardDesc]}>
-                {ENV_CONFIG.useMockServices
-                  ? 'Offline demo mode is active so every option works locally.'
-                  : 'Sign in with Guest or Google to join live voice rooms.'}
-              </Text>
+              <View style={styles.cardHeader}>
+                <Text style={[Typography.screenTitle, styles.cardTitle]}>Welcome!</Text>
+                <Text style={[Typography.caption, styles.cardDesc]}>
+                  {ENV_CONFIG.useMockServices
+                    ? 'Development demo mode active.'
+                    : 'Sign in once — stay logged in on this device.'}
+                </Text>
+              </View>
 
               {activeError ? (
                 <View style={styles.errorBox}>
-                  <Ionicons name="alert-circle" size={16} color={Colors.dangerDark} />
+                  <Ionicons name="alert-circle" size={18} color={Colors.dangerDark} />
                   <Text style={[Typography.caption, styles.errorText]}>{activeError}</Text>
+                  <Pressable
+                    onPress={dismissError}
+                    accessibilityRole="button"
+                    accessibilityLabel="Dismiss error"
+                    hitSlop={8}
+                  >
+                    <Ionicons name="close" size={18} color={Colors.dangerDark} />
+                  </Pressable>
                 </View>
               ) : null}
 
-              {/* Guest Quick Login */}
+              {/* Primary CTA: Google Sign-In */}
+              <Pressable
+                onPress={() => {
+                  dismissError();
+                  onGoogleLogin();
+                }}
+                disabled={isLoading}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Google"
+                style={({ pressed }) => [
+                  styles.googleBtn,
+                  Shadows.button,
+                  { opacity: isLoading ? 0.65 : pressed ? 0.92 : 1 },
+                ]}
+              >
+                <View style={styles.googleIconWrap}>
+                  <Ionicons name="logo-google" size={19} color="#1D4ED8" />
+                </View>
+                <Text style={styles.googleBtnText}>
+                  {isLoading
+                    ? 'Signing in...'
+                    : ENV_CONFIG.useMockServices
+                      ? 'Continue with Google (Demo)'
+                      : 'Continue with Google'}
+                </Text>
+              </Pressable>
+
+              <View style={styles.dividerRow}>
+                <View style={styles.dividerLine} />
+                <Text style={[Typography.micro, styles.dividerText]}>OR QUICK GUEST PLAY</Text>
+                <View style={styles.dividerLine} />
+              </View>
+
+              {/* Guest Quick Play */}
               <View style={styles.guestBlock}>
-                <Text style={[Typography.micro, styles.label]}>QUICK GUEST NAME</Text>
                 <TextInput
                   value={guestName}
                   onChangeText={(t) => {
                     setGuestName(t.slice(0, 16));
-                    setLocalError(null);
-                    onClearError();
+                    dismissError();
                   }}
                   placeholder="Type your username here"
                   placeholderTextColor="#94A3B8"
+                  editable={!isLoading}
                   style={styles.input}
                   maxLength={16}
+                  returnKeyType="go"
+                  onSubmitEditing={() => {
+                    if (isLoading) return;
+                    dismissError();
+                    const trimmed = guestName.trim();
+                    onGuestLogin(trimmed || `Guest${Math.floor(100 + Math.random() * 900)}`);
+                  }}
                 />
                 <AppButton
-                  label="Quick Play as Guest"
+                  label={isLoading ? 'Please wait...' : 'Quick Play as Guest'}
                   variant="gold"
                   fullWidth
                   loading={isLoading}
+                  disabled={isLoading}
                   onPress={() => {
-                    setLocalError(null);
-                    onClearError();
+                    dismissError();
                     const trimmed = guestName.trim();
                     onGuestLogin(trimmed || `Guest${Math.floor(100 + Math.random() * 900)}`);
                   }}
@@ -132,34 +196,14 @@ export function LoginScreen({
                 />
               </View>
 
-              <View style={styles.dividerRow}>
-                <View style={styles.dividerLine} />
-                <Text style={[Typography.micro, styles.dividerText]}>OR CONTINUE WITH</Text>
-                <View style={styles.dividerLine} />
-              </View>
-
-              {/* Google Sign-In */}
-              <AppButton
-                label={ENV_CONFIG.useMockServices ? 'Continue with Google (Demo)' : 'Continue with Google'}
-                variant="secondary"
-                fullWidth
-                disabled={isLoading}
-                onPress={() => {
-                  setLocalError(null);
-                  onClearError();
-                  onGoogleLogin();
-                }}
-                icon={<Ionicons name="logo-google" size={17} color={Colors.primaryDark} />}
-              />
-
-              {/* Phone / OTP Toggle & Form (Demo/Mock mode only when enabled) */}
+              {/* Phone / OTP only when mock/dev mode is explicitly enabled */}
               {ENV_CONFIG.useMockServices ? (
                 <Pressable
                   onPress={() => {
                     setShowPhoneForm((v) => !v);
-                    setLocalError(null);
-                    onClearError();
+                    dismissError();
                   }}
+                  disabled={isLoading}
                   accessibilityRole="button"
                   style={styles.phoneToggle}
                 >
@@ -179,7 +223,7 @@ export function LoginScreen({
                       setLocalError(null);
                     }}
                     placeholder="Mobile number (e.g. 9876543210)"
-                    placeholderTextColor={Colors.textMuted}
+                    placeholderTextColor="#94A3B8"
                     keyboardType="phone-pad"
                     style={styles.input}
                   />
@@ -190,7 +234,7 @@ export function LoginScreen({
                       setLocalError(null);
                     }}
                     placeholder="6-digit OTP (demo: 123456)"
-                    placeholderTextColor={Colors.textMuted}
+                    placeholderTextColor="#94A3B8"
                     keyboardType="number-pad"
                     maxLength={6}
                     style={styles.input}
@@ -214,6 +258,24 @@ export function LoginScreen({
 
 const styles = StyleSheet.create({
   gradient: { flex: 1 },
+  orbTop: {
+    position: 'absolute',
+    top: -60,
+    right: -50,
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    backgroundColor: 'rgba(196,181,253,0.18)',
+  },
+  orbBottom: {
+    position: 'absolute',
+    bottom: -70,
+    left: -60,
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    backgroundColor: 'rgba(56,189,248,0.14)',
+  },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
   scroll: {
@@ -221,23 +283,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.xl,
-    gap: Spacing.xl,
+    gap: Spacing.lg,
   },
   brand: {
     alignItems: 'center',
-    gap: Spacing.xs,
+    gap: 8,
   },
   logoBadge: {
-    width: 96,
-    height: 96,
-    borderRadius: 28,
+    width: 108,
+    height: 108,
+    borderRadius: 32,
     backgroundColor: '#C4B5FD',
-    borderWidth: 3,
-    borderColor: 'rgba(255,255,255,0.9)',
+    borderWidth: 3.5,
+    borderColor: 'rgba(255,255,255,0.95)',
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: Spacing.xs,
     ...Shadows.floating,
   },
   logoImg: {
@@ -245,33 +306,57 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   brandTitle: {
-    color: Colors.textInverse,
-    fontSize: 30,
-    lineHeight: 36,
+    color: '#FFFFFF',
+    fontSize: 32,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+    textShadowColor: 'rgba(6,24,72,0.45)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 6,
   },
-  brandSub: {
+  taglinePill: {
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(254,240,138,0.5)',
+    borderRadius: Radii.pill,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 5,
+  },
+  taglineText: {
     color: '#FEF08A',
-    fontSize: 15,
+    fontSize: 14,
+    fontWeight: '800',
     letterSpacing: 0.2,
   },
   card: {
-    backgroundColor: Colors.surface,
-    borderRadius: Radii.xl,
-    padding: Spacing.xl,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 26,
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.xl,
     gap: Spacing.md,
+    borderWidth: 1.5,
+    borderColor: '#E0F2FE',
+  },
+  cardHeader: {
+    gap: 2,
+    alignItems: 'center',
   },
   cardTitle: {
-    color: Colors.textPrimary,
+    color: '#0F172A',
+    fontSize: 22,
   },
   cardDesc: {
-    color: Colors.textSecondary,
-    fontWeight: '500',
+    color: '#64748B',
+    fontWeight: '600',
+    textAlign: 'center',
   },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.xs,
     backgroundColor: Colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: '#FECACA',
     borderRadius: Radii.md,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
@@ -279,23 +364,32 @@ const styles = StyleSheet.create({
   errorText: {
     flex: 1,
     color: Colors.dangerDark,
+    fontWeight: '700',
   },
-  guestBlock: {
-    gap: Spacing.sm,
-  },
-  label: {
-    color: Colors.textMuted,
-  },
-  input: {
-    minHeight: TouchTarget.control,
-    backgroundColor: Colors.homeBackgroundAlt,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    borderRadius: Radii.md,
+  googleBtn: {
+    minHeight: 54,
+    borderRadius: Radii.pill,
+    backgroundColor: '#1D4ED8',
+    borderBottomWidth: 4,
+    borderBottomColor: '#1E3A8A',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
     paddingHorizontal: Spacing.md,
-    color: Colors.textPrimary,
-    fontSize: 15,
-    fontWeight: '600',
+  },
+  googleIconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  googleBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15.5,
+    fontWeight: '900',
   },
   dividerRow: {
     flexDirection: 'row',
@@ -305,10 +399,25 @@ const styles = StyleSheet.create({
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: Colors.borderSubtle,
+    backgroundColor: '#E2E8F0',
   },
   dividerText: {
-    color: Colors.textMuted,
+    color: '#94A3B8',
+    fontWeight: '800',
+  },
+  guestBlock: {
+    gap: Spacing.sm,
+  },
+  input: {
+    minHeight: TouchTarget.control,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    borderRadius: Radii.md,
+    paddingHorizontal: Spacing.md,
+    color: '#0F172A',
+    fontSize: 15,
+    fontWeight: '600',
   },
   phoneToggle: {
     minHeight: TouchTarget.min,
@@ -322,10 +431,10 @@ const styles = StyleSheet.create({
   },
   phoneBox: {
     gap: Spacing.sm,
-    backgroundColor: Colors.homeBackgroundAlt,
+    backgroundColor: '#F8FAFC',
     borderRadius: Radii.lg,
     padding: Spacing.md,
     borderWidth: 1,
-    borderColor: Colors.borderSubtle,
+    borderColor: '#E2E8F0',
   },
 });

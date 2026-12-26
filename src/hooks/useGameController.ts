@@ -87,6 +87,13 @@ export function useGameController(
 
   const refreshActiveRooms = useCallback(() => {
     setActiveRooms(services.room.listActiveRooms());
+    if (services.room.refreshActiveRooms) {
+      void services.room.refreshActiveRooms().then((fresh) => {
+        if (mountedRef.current) {
+          setActiveRooms(fresh);
+        }
+      });
+    }
   }, []);
 
   const awardRoundRewards = useCallback(
@@ -572,9 +579,27 @@ export function useGameController(
 
   const playNextRound = useCallback(async () => {
     if (!room || room.phase !== 'RESULTS' || isTransitioning) return;
+    const fee = room.entryFee > 0 ? room.entryFee : 0;
+    if (fee > 0 && services.economy.getWallet().balance < fee) {
+      setErrorMessage(
+        `You need ${fee} coins to play the next round. Watch an ad to earn coins!`,
+      );
+      return;
+    }
+
     setIsTransitioning(true);
     setErrorMessage(null);
     try {
+      if (fee > 0) {
+        const feeRes = await services.economy.deductRankedEntryFee(
+          `${room.roomId}:r${room.roundNumber + 1}`,
+          fee,
+        );
+        if (!feeRes.ok) {
+          setErrorMessage(feeRes.errorMessage ?? `Need ${fee} coins for next round.`);
+          return;
+        }
+      }
       await triggerPostMatchInterstitial();
       setSelectedCategory(null);
       setSelectedVoteTargetId(null);
@@ -589,6 +614,47 @@ export function useGameController(
       }
     }
   }, [isTransitioning, room, triggerPostMatchInterstitial]);
+
+  /**
+   * Real "Join Another Room" flow: queries live available rooms (Firestore in production,
+   * never a fake/dummy room) excluding the current room, and surfaces an honest message
+   * if no other open room exists.
+   */
+  const joinAnotherRoom = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!player) return { ok: false, error: 'Sign in first.' };
+    setIsTransitioning(true);
+    setErrorMessage(null);
+    try {
+      const currentRoomId = activeRoomIdRef.current;
+      const rooms = services.room.refreshActiveRooms
+        ? await services.room.refreshActiveRooms()
+        : services.room.listActiveRooms();
+      const target = rooms.find(
+        (r) =>
+          r.roomId !== currentRoomId &&
+          r.phase === 'LOBBY' &&
+          r.playerCount < r.maxPlayers,
+      );
+
+      if (!target) {
+        const msg =
+          'No other live rooms available right now. Share your room code or return to the lobby!';
+        setErrorMessage(msg);
+        return { ok: false, error: msg };
+      }
+
+      await leaveRoom();
+      const joinRes = await joinByCode(target.roomCode);
+      if (!joinRes.ok) {
+        setErrorMessage(joinRes.error ?? 'Could not join that room.');
+      }
+      return joinRes;
+    } finally {
+      if (mountedRef.current) {
+        setIsTransitioning(false);
+      }
+    }
+  }, [joinByCode, leaveRoom, player]);
 
   const returnToLobbyFromResults = useCallback(async () => {
     if (!room || isTransitioning) return;
@@ -715,6 +781,7 @@ export function useGameController(
     selectVoteTarget,
     confirmPlayerVote,
     playNextRound,
+    joinAnotherRoom,
     returnToLobbyFromResults,
     toggleMic,
     toggleSpeaker,
