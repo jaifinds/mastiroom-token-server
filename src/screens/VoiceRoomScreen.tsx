@@ -417,7 +417,7 @@ export function VoiceRoomScreen({
               </Text>
             </View>
             <Text style={styles.modeLabel}>
-              {room.isWordlessSpy ? 'Wordless Spy' : "Who's the Spy"} • {room.entryFee}c
+              {room.isWordlessSpy ? 'Wordless Spy' : "Who's the Spy"} • {room.entryFee} Coins
             </Text>
           </View>
 
@@ -702,8 +702,8 @@ export function VoiceRoomScreen({
               <Text style={styles.exitBody}>
                 {isMidGameActive
                   ? actualExitPenalty > 0
-                    ? `Leaving mid-game deducts ${actualExitPenalty} coins (gold). Your balance will drop from ${coinBalance}c to ${exitInfo.balanceAfter}c.`
-                    : 'Leaving mid-game normally deducts 10 coins (gold). Your balance is already 0c.'
+                    ? `Leaving mid-game deducts ${actualExitPenalty} Coins. Your balance will drop from ${coinBalance} Coins to ${exitInfo.balanceAfter} Coins.`
+                    : 'Leaving mid-game normally deducts 10 Coins. Your balance is already 0 Coins.'
                   : 'You can rejoin or enter another room anytime. No coins will be deducted.'}
               </Text>
               <View style={styles.exitActions}>

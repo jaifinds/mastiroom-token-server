@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { CATEGORY_BY_ID } from '@/constants';
+import { formatCleanRoomHeader } from '@/domain/matchmaking';
 import { Radii, Shadows, Spacing } from '@/theme';
 import type { CategoryId, GamePhase, PrivatePlayerState } from '@/types';
 
@@ -24,12 +25,12 @@ interface FloatingStatusBannerProps {
  */
 export function FloatingStatusBanner({
   roomCode,
-  roundNumber,
+  roundNumber: _roundNumber,
   phase,
   activeCategory,
   privateState,
-  isRanked,
-  prizePool,
+  isRanked: _isRanked,
+  prizePool: _prizePool,
   copied = false,
   onCopyCode,
 }: FloatingStatusBannerProps) {
@@ -65,10 +66,7 @@ export function FloatingStatusBanner({
           <View style={[styles.rivet, styles.rivetBR]} />
 
           <View style={styles.idRow}>
-            <Text style={styles.idText}>
-              ID: {roomCode}
-              {isRanked ? ` • R${roundNumber} (${prizePool}c)` : ` • R${roundNumber}`}
-            </Text>
+            <Text style={styles.idText}>{formatCleanRoomHeader(roomCode)}</Text>
             {onCopyCode ? (
               <Ionicons
                 name={copied ? 'checkmark-circle' : 'copy-outline'}

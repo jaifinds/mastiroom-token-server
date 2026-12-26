@@ -8,6 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AppButton, AvatarBadge, RankChip } from '@/components/ui';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
@@ -47,6 +48,7 @@ export function FriendsModal({
   onJoinFriendRoom,
 }: FriendsModalProps) {
   const [query, setQuery] = useState('');
+  const insets = useSafeAreaInsets();
 
   const handleSubmit = () => {
     if (!query.trim()) return;
@@ -57,7 +59,13 @@ export function FriendsModal({
   return (
     <Modal visible={visible} transparent animationType="slide" statusBarTranslucent>
       <View style={styles.backdrop}>
-        <View style={[styles.sheet, Shadows.hero]}>
+        <View
+          style={[
+            styles.sheet,
+            Shadows.hero,
+            { paddingBottom: Math.max(Spacing.xxl, insets.bottom + Spacing.md) },
+          ]}
+        >
           <View style={styles.header}>
             <View style={styles.titleRow}>
               <Ionicons name="people" size={22} color={Colors.primaryDark} />

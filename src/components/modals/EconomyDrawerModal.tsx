@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AppButton } from '@/components/ui';
 import { ECONOMY_CONFIG, REWARDED_AD_STREAK_CONFIG } from '@/constants';
@@ -47,6 +48,7 @@ export function EconomyDrawerModal({
   onEquipItem,
 }: EconomyDrawerModalProps) {
   const [tab, setTab] = useState<'coins' | 'shop'>(initialTab);
+  const insets = useSafeAreaInsets();
 
   React.useEffect(() => {
     if (visible) {
@@ -61,7 +63,13 @@ export function EconomyDrawerModal({
   return (
     <Modal visible={visible} transparent animationType="slide" statusBarTranslucent>
       <View style={styles.backdrop}>
-        <View style={[styles.sheet, Shadows.hero]}>
+        <View
+          style={[
+            styles.sheet,
+            Shadows.hero,
+            { paddingBottom: Math.max(Spacing.xxl, insets.bottom + Spacing.md) },
+          ]}
+        >
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.balanceWrap}>
@@ -175,7 +183,7 @@ export function EconomyDrawerModal({
                       <Text style={[Typography.caption, styles.cardDesc]}>
                         {isAdOnStreakCooldown
                           ? `All 3 ads watched! Short policy cooldown: ${adWaitSecondsLeft}s.`
-                          : `Watch up to 3 ads back-to-back (+${REWARDED_AD_STREAK_CONFIG.rewardsByStep.join(' / +')}c). Next: +${nextAdRewardCoins} coins.`}
+                          : `Watch up to 3 ads back-to-back (+${REWARDED_AD_STREAK_CONFIG.rewardsByStep.join(' / +')} Coins). Next: +${nextAdRewardCoins} Coins.`}
                       </Text>
                     </View>
                   </View>
@@ -211,7 +219,7 @@ export function EconomyDrawerModal({
                               },
                             ]}
                           >
-                            +{coins}c
+                            +{coins} Coins
                           </Text>
                         </View>
                       );
@@ -230,8 +238,8 @@ export function EconomyDrawerModal({
                           : adWaitSecondsLeft > 0
                             ? `Next Ad Ready (${adWaitSecondsLeft}s)`
                             : feedback?.kind === 'error'
-                              ? `Try Again (${nextAdRewardCoins}c)`
-                              : `Watch Ad ${adStreakCount + 1}/${REWARDED_AD_STREAK_CONFIG.maxAdsPerStreak} (+${nextAdRewardCoins}c)`
+                              ? `Try Again (${nextAdRewardCoins} Coins)`
+                              : `Watch Ad ${adStreakCount + 1}/${REWARDED_AD_STREAK_CONFIG.maxAdsPerStreak} (+${nextAdRewardCoins} Coins)`
                     }
                     variant={isAdOnStreakCooldown ? 'secondary' : 'gold'}
                     loading={isAdLoading}

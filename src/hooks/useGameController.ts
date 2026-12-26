@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { ECONOMY_CONFIG, GAME_ROOM_CONFIG, GAME_TIMERS, STAKES_CONFIG } from '@/constants';
 import { computeAgeFromDob } from '@/domain';
+import { selectBestJoinableRooms } from '@/domain/matchmaking';
 import { isActiveMidGamePhase, shouldReconnectVoiceOnResume } from '@/domain/voiceRecovery';
 import {
   RATE_LIMIT_POLICIES,
@@ -382,43 +383,72 @@ export function useGameController(
           return false;
         }
 
-        const created = await services.room.createRoom({
-          mode: stakeTier === 'ranked' ? 'ranked' : options.mode,
-          stake: stakeTier,
-          isWordlessSpy: Boolean(options.isWordlessSpy),
-          isPrivate: options.isPrivate,
-          customCode: options.customCode,
-          entryFee,
-          targetPlayerCount: options.targetPlayerCount ?? GAME_ROOM_CONFIG.maxPlayers,
-          host: {
-            id: player.id,
-            playerTag: player.playerTag,
-            displayName: player.displayName,
-            avatarId: equippedAvatarId,
-            dpUri: player.dpUri,
-            badgeId: equippedBadgeId,
-            rank: player.rank,
-            level: player.level,
-            age: computeAgeFromDob(player.dob),
-            gender: player.gender === 'custom' ? player.customGender : player.gender,
-          },
-        });
+        const hostPayload = {
+          id: player.id,
+          playerTag: player.playerTag,
+          displayName: player.displayName,
+          avatarId: equippedAvatarId,
+          dpUri: player.dpUri,
+          badgeId: equippedBadgeId,
+          rank: player.rank,
+          level: player.level,
+          age: computeAgeFromDob(player.dob),
+          gender: player.gender === 'custom' ? player.customGender : player.gender,
+        };
+        const resolvedMode: RoomMode = stakeTier === 'ranked' ? 'ranked' : options.mode;
+        const isWordless = Boolean(options.isWordlessSpy);
+
+        // Smart matchmaking: fill existing fullest LOBBY rooms first before creating a new one.
+        let targetRoom: RoomPublicState | null = null;
+        if (options.mode !== 'custom' && !options.isPrivate) {
+          const liveRooms = services.room.refreshActiveRooms
+            ? await services.room.refreshActiveRooms()
+            : services.room.listActiveRooms();
+          const candidates = selectBestJoinableRooms(liveRooms, {
+            mode: resolvedMode,
+            isWordlessSpy: isWordless,
+            entryFee,
+          });
+          for (const candidate of candidates) {
+            const joinRes = await services.room.joinRoomByCode(candidate.roomCode, hostPayload);
+            if (joinRes.ok) {
+              targetRoom = joinRes.state;
+              break;
+            }
+          }
+        }
+
+        if (!targetRoom) {
+          targetRoom = await services.room.createRoom({
+            mode: resolvedMode,
+            stake: stakeTier,
+            isWordlessSpy: isWordless,
+            isPrivate: options.isPrivate,
+            customCode: options.customCode,
+            entryFee,
+            targetPlayerCount: options.targetPlayerCount ?? GAME_ROOM_CONFIG.maxPlayers,
+            host: hostPayload,
+          });
+        }
 
         if (entryFee > 0) {
-          const feeRes = await services.economy.deductRankedEntryFee(created.roomId, entryFee);
+          const feeRes = await services.economy.deductRankedEntryFee(
+            `${targetRoom.roomId}:${player.id}`,
+            entryFee,
+          );
           if (!feeRes.ok) {
-            await services.room.leaveRoom(created.roomId, player.id);
+            await services.room.leaveRoom(targetRoom.roomId, player.id);
             setErrorMessage(feeRes.errorMessage ?? 'Not enough coins for this stake.');
             return false;
           }
         }
 
-        attachRoomSubscriptions(created.roomId);
+        attachRoomSubscriptions(targetRoom.roomId);
         refreshActiveRooms();
         await services.voice.connect(
-          created.roomCode,
+          targetRoom.roomCode,
           player.id,
-          created.players.map((p) => p.id),
+          targetRoom.players.map((p) => p.id),
         );
         return true;
       } catch (err) {

@@ -62,18 +62,18 @@ export function InsufficientCoinsModal({
           <View style={styles.summaryBox}>
             <View style={styles.summaryCol}>
               <Text style={styles.summaryLabel}>YOUR BALANCE</Text>
-              <Text style={styles.summaryVal}>{currentBalance.toLocaleString()}c</Text>
+              <Text style={styles.summaryVal}>{currentBalance.toLocaleString()} Coins</Text>
             </View>
             <View style={styles.divider} />
             <View style={styles.summaryCol}>
               <Text style={styles.summaryLabel}>ENTRY FEE</Text>
-              <Text style={styles.summaryVal}>{requiredCoins.toLocaleString()}c</Text>
+              <Text style={styles.summaryVal}>{requiredCoins.toLocaleString()} Coins</Text>
             </View>
             <View style={styles.divider} />
             <View style={styles.summaryCol}>
               <Text style={styles.summaryLabel}>SHORTFALL</Text>
               <Text style={[styles.summaryVal, { color: sufficient ? Colors.successDark : Colors.dangerDark }]}>
-                {shortfall.toLocaleString()}c
+                {shortfall.toLocaleString()} Coins
               </Text>
             </View>
           </View>
@@ -104,7 +104,7 @@ export function InsufficientCoinsModal({
                     ? 'Loading Ad...'
                     : adWaitSecondsLeft > 0
                       ? `Next Ad Ready (${adWaitSecondsLeft}s)`
-                      : `Watch Ad to Earn +${nextAdRewardCoins}c`
+                      : `Watch Ad to Earn +${nextAdRewardCoins} Coins`
                 }
                 variant="gold"
                 fullWidth

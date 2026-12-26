@@ -1,8 +1,8 @@
 import type { CosmeticItem, LeaderboardEntry } from '@/types';
 
 export const STAKES_CONFIG = {
-  classic: { id: 'classic', label: 'Classic', entryFee: 5, prizeMultiplier: 2, description: '5c entry • Win 2x (10c) • Loss 0c' },
-  ranked: { id: 'ranked', label: 'Ranked', entryFee: 10, prizeMultiplier: 2, description: '10c entry • Win 2x (20c) • Loss 0c' },
+  classic: { id: 'classic', label: 'Classic', entryFee: 5, prizeMultiplier: 2, description: '5 Coins entry • Win 2x (10 Coins) • Loss 0 Coins' },
+  ranked: { id: 'ranked', label: 'Ranked', entryFee: 10, prizeMultiplier: 2, description: '10 Coins entry • Win 2x (20 Coins) • Loss 0 Coins' },
 } as const;
 
 export const REWARDED_AD_STREAK_CONFIG = {

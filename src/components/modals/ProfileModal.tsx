@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AppButton, AvatarBadge, RankChip, XpProgressBar } from '@/components/ui';
 import { COSMETIC_CATALOG } from '@/constants';
@@ -54,6 +55,7 @@ export function ProfileModal({
   const [confirmDeleteVisible, setConfirmDeleteVisible] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error' | 'info'; message: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     if (visible) {
@@ -153,7 +155,13 @@ export function ProfileModal({
   return (
     <Modal visible={visible} transparent animationType="slide" statusBarTranslucent>
       <View style={styles.backdrop}>
-        <View style={[styles.sheet, Shadows.hero]}>
+        <View
+          style={[
+            styles.sheet,
+            Shadows.hero,
+            { paddingBottom: Math.max(Spacing.xxl, insets.bottom + Spacing.md) },
+          ]}
+        >
           <View style={styles.header}>
             <Text style={[Typography.screenTitle, styles.title]}>Player Profile</Text>
             <Pressable

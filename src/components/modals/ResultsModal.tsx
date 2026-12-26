@@ -1,13 +1,13 @@
 import React from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { AvatarBadge } from '@/components/ui';
+import { BrandEmblem } from '@/components/ui/BrandEmblem';
 import { Colors, Radii, Shadows, Spacing, Typography } from '@/theme';
 import type { LevelUpFeedback } from '@/hooks';
 import type { RoundResults } from '@/types';
-import MASCOT_WIN from '../../../assets/images/app_logo.png';
-import MASCOT_SPY from '../../../assets/images/mascot_spy_classic.jpg';
 
 interface ResultsModalProps {
   visible: boolean;
@@ -45,10 +45,10 @@ export function ResultsModal({
   onEarnCoins,
   onReturnToLobby,
 }: ResultsModalProps) {
+  const insets = useSafeAreaInsets();
   if (!results) return null;
 
   const isLocalWin = results.localPlayerWon;
-  const heroAsset = results.spyCaught ? MASCOT_WIN : MASCOT_SPY;
   const needsCoinsForNext = entryFee > 0 && coinBalance < entryFee;
   const headline = results.spyCaught
     ? 'Spy Caught!'
@@ -58,9 +58,9 @@ export function ResultsModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent>
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, { paddingBottom: Math.max(Spacing.xl, insets.bottom + Spacing.md) }]}>
         <View style={styles.anchor}>
-          {/* Real MastiRoom mascot medallion perched cleanly over the card */}
+          {/* Flat copyright-safe MastiRoom geometric emblem */}
           <View
             style={[
               styles.mascotBadge,
@@ -68,7 +68,7 @@ export function ResultsModal({
               Shadows.hero,
             ]}
           >
-            <Image source={heroAsset} style={styles.mascotImg} resizeMode="cover" />
+            <BrandEmblem size={76} />
           </View>
 
           <LinearGradient
@@ -176,7 +176,7 @@ export function ResultsModal({
                         </View>
                       ) : null}
                       <Text style={styles.voteMeta}>
-                        {entry.votesReceived}v • {entry.coinReward > 0 ? `+${entry.coinReward}c` : '0c'}
+                        {entry.votesReceived}v • {entry.coinReward > 0 ? `+${entry.coinReward} Coins` : '0 Coins'}
                       </Text>
                     </View>
                   </View>
@@ -228,9 +228,9 @@ export function ResultsModal({
                   />
                   <Text style={[styles.nextBtnText, needsCoinsForNext && { color: '#451A03' }]}>
                     {needsCoinsForNext
-                      ? `Watch Ad (Need ${entryFee}c)`
+                      ? `Watch Ad (Need ${entryFee} Coins)`
                       : entryFee > 0
-                        ? `Next Round (${entryFee}c)`
+                        ? `Next Round (${entryFee} Coins)`
                         : 'Next Round'}
                   </Text>
                 </LinearGradient>

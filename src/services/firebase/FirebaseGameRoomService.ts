@@ -93,6 +93,8 @@ export class FirebaseGameRoomService implements GameRoomService {
           roomCode: typeof data.roomCode === 'string' ? data.roomCode : '',
           hostName: host?.displayName ?? 'Host',
           mode: (typeof data.mode === 'string' ? data.mode : 'quick') as ActiveRoomSummary['mode'],
+          isWordlessSpy: Boolean(data.isWordlessSpy),
+          entryFee: typeof data.entryFee === 'number' ? data.entryFee : undefined,
           playerCount: players.length,
           maxPlayers: 6,
           phase: 'LOBBY',
@@ -151,8 +153,13 @@ export class FirebaseGameRoomService implements GameRoomService {
     }
 
     const doc = matches[0];
+    // Re-read the single room document right before joining so concurrent players
+    // check fresh capacity and overflow safely falls back to the next fullest room.
+    const freshDoc = await this.firestore
+      .getDoc<Record<string, unknown>>(`rooms/${doc.id}`)
+      .catch(() => null);
     const remote = assertNoSecretsInPublicRoom(
-      doc.data as unknown as RoomPublicState,
+      ((freshDoc ?? doc.data) as unknown) as RoomPublicState,
     ) as unknown as RoomPublicState;
 
     const alreadyIn = Array.isArray(remote.players)

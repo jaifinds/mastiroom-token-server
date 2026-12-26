@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Radii, Shadows, Spacing, TouchTarget } from '@/theme';
 
@@ -54,6 +55,7 @@ export function RoomSidebarDrawer({
   onRequestLeave,
 }: RoomSidebarDrawerProps) {
   const slideX = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     if (visible) {
@@ -96,7 +98,16 @@ export function RoomSidebarDrawer({
             { transform: [{ translateX: slideX }] },
           ]}
         >
-          <LinearGradient colors={['#1D4ED8', '#103582', '#0A225A']} style={styles.drawerInner}>
+          <LinearGradient
+            colors={['#1D4ED8', '#103582', '#0A225A']}
+            style={[
+              styles.drawerInner,
+              {
+                paddingTop: Math.max(48, insets.top + 12),
+                paddingBottom: Math.max(Spacing.xl, insets.bottom + Spacing.md),
+              },
+            ]}
+          >
             <View style={styles.header}>
               <View style={styles.headerCopy}>
                 <Text style={styles.title} numberOfLines={1}>

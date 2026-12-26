@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { ENV_CONFIG } from '@/config';
 import type { OtaUpdateState } from '@/hooks/useOtaUpdates';
@@ -127,6 +128,7 @@ export function AdminConsoleModal({
   const [isSavingOverride, setIsSavingOverride] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const insets = useSafeAreaInsets();
 
   // Admin God Mode editable fields
   const [coinsInput, setCoinsInput] = useState(String(walletBalance));
@@ -440,7 +442,13 @@ export function AdminConsoleModal({
   return (
     <Modal visible={visible} transparent animationType="slide" statusBarTranslucent>
       <View style={styles.backdrop}>
-        <View style={[styles.sheet, Shadows.hero]}>
+        <View
+          style={[
+            styles.sheet,
+            Shadows.hero,
+            { paddingBottom: Math.max(Spacing.xl, insets.bottom + Spacing.md) },
+          ]}
+        >
           <LinearGradient colors={['#78350F', '#B45309', '#D97706']} style={styles.headerBanner}>
             <View style={styles.headerCopy}>
               <View style={styles.crownRow}>

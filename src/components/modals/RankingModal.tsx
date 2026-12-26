@@ -1,5 +1,6 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AvatarBadge, RankChip } from '@/components/ui';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
@@ -12,10 +13,17 @@ interface RankingModalProps {
 }
 
 export function RankingModal({ visible, entries, onClose }: RankingModalProps) {
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="slide" statusBarTranslucent>
       <View style={styles.backdrop}>
-        <View style={[styles.sheet, Shadows.hero]}>
+        <View
+          style={[
+            styles.sheet,
+            Shadows.hero,
+            { paddingBottom: Math.max(Spacing.xxl, insets.bottom + Spacing.md) },
+          ]}
+        >
           <View style={styles.header}>
             <View style={styles.titleRow}>
               <Ionicons name="trophy" size={22} color={Colors.goldDark} />

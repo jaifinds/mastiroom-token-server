@@ -1,10 +1,11 @@
 import React from 'react';
-import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { BrandEmblem } from '@/components/ui/BrandEmblem';
 import { ECONOMY_CONFIG, STAKES_CONFIG } from '@/constants';
 import { Radii, Shadows, Spacing } from '@/theme';
-import APP_LOGO from '../../../assets/images/app_logo.png';
 
 interface WelcomeScreenModalProps {
   visible: boolean;
@@ -21,20 +22,27 @@ export function WelcomeScreenModal({
   displayName,
   onContinue,
 }: WelcomeScreenModalProps) {
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent={false} animationType="fade" statusBarTranslucent>
       <LinearGradient
         colors={['#2563EB', '#1844B0', '#0B2362']}
         start={{ x: 0.2, y: 0 }}
         end={{ x: 0.8, y: 1 }}
-        style={styles.root}
+        style={[
+          styles.root,
+          {
+            paddingTop: Math.max(Spacing.xl, insets.top + Spacing.md),
+            paddingBottom: Math.max(Spacing.xl, insets.bottom + Spacing.md),
+          },
+        ]}
       >
         <View style={styles.orbTop} pointerEvents="none" />
         <View style={styles.orbBottom} pointerEvents="none" />
 
         <View style={styles.content}>
           <View style={styles.logoWrap}>
-            <Image source={APP_LOGO} style={styles.logoImg} resizeMode="cover" />
+            <BrandEmblem size={108} />
           </View>
 
           <View style={styles.taglinePill}>
@@ -62,7 +70,7 @@ export function WelcomeScreenModal({
               icon="trophy"
               iconBg="#FACC15"
               title="Win 2× Coins"
-              desc={`Classic ${STAKES_CONFIG.classic.entryFee}c & Ranked ${STAKES_CONFIG.ranked.entryFee}c stakes • Leaving mid-game costs ${ECONOMY_CONFIG.earlyExitPenaltyCoins}c.`}
+              desc={`Classic ${STAKES_CONFIG.classic.entryFee} Coins & Ranked ${STAKES_CONFIG.ranked.entryFee} Coins stakes • Leaving mid-game costs ${ECONOMY_CONFIG.earlyExitPenaltyCoins} Coins.`}
             />
             <HighlightRow
               icon="people"

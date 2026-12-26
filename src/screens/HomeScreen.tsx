@@ -498,7 +498,7 @@ export function HomeScreen({
                     <Text style={styles.newPillText}>3-AD STREAK</Text>
                   </View>
                   <Text style={styles.halfTitle}>Earn Coins</Text>
-                  <Text style={styles.halfSub}>Up to +65c / streak</Text>
+                  <Text style={styles.halfSub}>Up to +65 Coins / streak</Text>
                 </View>
               </Pressable>
             </View>

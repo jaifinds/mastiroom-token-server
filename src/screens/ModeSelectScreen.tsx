@@ -310,7 +310,7 @@ export function ModeSelectScreen({
                     </View>
                     <View style={styles.feePill}>
                       <Text style={styles.feeText}>
-                        {affordable ? `${cfg.entryFee}c` : 'GET'}
+                        {affordable ? `${cfg.entryFee} Coins` : 'GET'}
                       </Text>
                     </View>
                   </Pressable>

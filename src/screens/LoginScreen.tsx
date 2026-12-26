@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -15,9 +14,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { AppButton } from '@/components/ui';
+import { BrandEmblem } from '@/components/ui/BrandEmblem';
 import { ENV_CONFIG } from '@/config';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
-import APP_LOGO from '../../assets/images/app_logo.png';
 
 interface LoginScreenProps {
   isLoading: boolean;
@@ -94,7 +93,7 @@ export function LoginScreen({
             {/* Brand Hero */}
             <View style={styles.brand}>
               <View style={styles.logoBadge}>
-                <Image source={APP_LOGO} style={styles.logoImg} resizeMode="cover" />
+                <BrandEmblem size={104} />
               </View>
               <Text style={styles.brandTitle}>MastiRoom</Text>
               <View style={styles.taglinePill}>

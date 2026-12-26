@@ -165,6 +165,8 @@ export interface ActiveRoomSummary {
   roomCode: string;
   hostName: string;
   mode: RoomMode;
+  isWordlessSpy?: boolean;
+  entryFee?: number;
   playerCount: number;
   maxPlayers: 6;
   phase: GamePhase;

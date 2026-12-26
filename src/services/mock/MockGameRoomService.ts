@@ -290,6 +290,8 @@ export class MockGameRoomService implements GameRoomService {
           roomCode: room.roomCode,
           hostName: host?.displayName ?? 'Host',
           mode: room.mode,
+          isWordlessSpy: Boolean(room.isWordlessSpy),
+          entryFee: room.entryFee,
           playerCount: room.players.length,
           maxPlayers: room.maxPlayers,
           phase: room.phase,
