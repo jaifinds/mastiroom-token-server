@@ -67,7 +67,8 @@
             "targetSdkVersion": 36,
             "buildToolsVersion": "36.0.0",
             "kotlinVersion": "2.1.20",
-            "usesCleartextTraffic": false
+            "usesCleartextTraffic": false,
+            "useLegacyPackaging": true
           }
         }
       ]
