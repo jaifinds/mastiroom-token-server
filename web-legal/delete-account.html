@@ -7,34 +7,47 @@
   <style>
     :root { --red: #b91c1c; --dark: #0f172a; --muted: #475569; --bg: #fef2f2; }
     body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--dark); margin: 0; padding: 24px; line-height: 1.6; }
-    main { max-width: 720px; margin: 0 auto; background: #fff; padding: 32px; border-radius: 20px; box-shadow: 0 8px 24px rgba(15,23,42,0.08); }
+    main { max-width: 740px; margin: 0 auto; background: #fff; padding: 32px; border-radius: 20px; box-shadow: 0 8px 24px rgba(15,23,42,0.08); }
     h1 { color: var(--red); margin-top: 0; }
-    h2 { margin-top: 22px; font-size: 1.12rem; }
+    h2 { margin-top: 22px; font-size: 1.12rem; color: #7f1d1d; }
     a { color: #1d4ed8; }
+    .note { background: #fff7ed; border: 1px solid #fed7aa; padding: 12px 14px; border-radius: 12px; font-size: 0.92rem; }
+    nav { margin-top: 28px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 0.92rem; }
   </style>
 </head>
 <body>
   <main>
-    <h1>Delete Your MastiRoom Account</h1>
-    <p>Package: <code>com.spyvoice.app</code></p>
+    <h1>Delete Your MastiRoom Account &amp; Data</h1>
+    <p>App: <strong>MastiRoom</strong> &bull; Package: <code>com.spyvoice.app</code></p>
 
-    <h2>Option 1: Instant In-App Deletion (Recommended)</h2>
+    <h2>Option 1: Instant In-App Deletion (Immediate)</h2>
     <ol>
       <li>Open <strong>MastiRoom</strong> and sign in to your account.</li>
-      <li>Tap your avatar to open <strong>Profile</strong>.</li>
+      <li>Tap your avatar in the top-left header to open <strong>Profile</strong>.</li>
       <li>Scroll to the bottom and tap <strong>Delete Account</strong>, then confirm <strong>Delete Forever</strong>.</li>
     </ol>
+    <p class="note"><strong>Re-authentication note:</strong> For your security, if your sign-in session is old, Firebase may ask you to sign out, sign back in, and tap <strong>Delete Account</strong> again.</p>
 
     <h2>Option 2: Request Deletion via Email (No App Required)</h2>
-    <p>Email <a href="mailto:jaidwivediofficial@gmail.com?subject=MastiRoom%20Account%20Deletion%20Request">jaidwivediofficial@gmail.com</a> from your registered email address (or include your Player Tag, e.g. <code>SPY-1234</code>). We will permanently delete your profile, private DOB/email metadata, friends list, and invites within 7 business days.</p>
+    <p>Email <a href="mailto:jaidwivediofficial@gmail.com?subject=MastiRoom%20Account%20Deletion%20Request">jaidwivediofficial@gmail.com</a> from your registered Google email address (or include your Player Tag, e.g., <code>SPY-1234</code>). We verify ownership and permanently delete your account data within <strong>7 business days</strong>.</p>
 
-    <h2>What Gets Deleted</h2>
+    <h2>Data Permanently Deleted</h2>
     <ul>
-      <li>Public profile (Name, Avatar, Level/EXP, Rank, Player Tag, computed age)</li>
-      <li>Private account record (DOB, email, phone, wallet metadata)</li>
-      <li>Friends list, blocked list, and pending room invites</li>
-      <li>Firebase Authentication account</li>
+      <li>Public profile (Display Name, Avatar, Level/EXP, Rank, Player Tag, wins/matches, computed age)</li>
+      <li>Private account record (DOB, email, phone, virtual coin wallet &amp; transaction metadata)</li>
+      <li>Friends list, blocked users list, and pending room invites</li>
+      <li>Firebase Authentication account credentials</li>
     </ul>
+
+    <h2>Limited Data Retained for Safety / Functionality</h2>
+    <p>Non-personal approved game words already published into the shared word bank (<code>live_words</code>) and legally required moderation audit records for abuse prevention may be retained without linking back to your active account profile. Real-time voice audio is never recorded or stored.</p>
+
+    <nav>
+      <a href="/">Home</a> &bull;
+      <a href="/privacy.html">Privacy Policy</a> &bull;
+      <a href="/terms.html">Terms of Service</a> &bull;
+      <a href="/app-ads.txt">app-ads.txt</a>
+    </nav>
   </main>
 </body>
 </html>

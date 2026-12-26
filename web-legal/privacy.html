@@ -7,41 +7,66 @@
   <style>
     :root { --blue: #1d4ed8; --dark: #0f172a; --muted: #475569; --bg: #eff6ff; }
     body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--dark); margin: 0; padding: 24px; line-height: 1.6; }
-    main { max-width: 760px; margin: 0 auto; background: #fff; padding: 32px; border-radius: 20px; box-shadow: 0 8px 24px rgba(14,51,107,0.08); }
+    main { max-width: 780px; margin: 0 auto; background: #fff; padding: 32px; border-radius: 20px; box-shadow: 0 8px 24px rgba(14,51,107,0.08); }
     h1 { color: var(--blue); margin-top: 0; }
-    h2 { margin-top: 22px; font-size: 1.15rem; }
+    h2 { margin-top: 24px; font-size: 1.15rem; color: #1e3a8a; }
     a { color: var(--blue); }
     .meta { color: var(--muted); font-size: 0.9rem; }
+    nav { margin-top: 28px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 0.92rem; }
   </style>
 </head>
 <body>
   <main>
     <h1>MastiRoom Privacy Policy</h1>
-    <p class="meta">Package: <code>com.spyvoice.app</code> &bull; Effective Date: December 26, 2026</p>
+    <p class="meta">Package: <code>com.spyvoice.app</code> &bull; Developer Support: <a href="mailto:jaidwivediofficial@gmail.com">jaidwivediofficial@gmail.com</a> &bull; Effective Date: December 26, 2026</p>
 
-    <p>MastiRoom is a live voice social deduction and hangout party game. We collect only what is needed to run safe, fair multiplayer sessions.</p>
+    <p>MastiRoom is a live voice social deduction and hangout party game ("Dimag Lagao, Games Khelo!"). We collect only the data necessary to operate secure multiplayer rooms, prevent abuse, and serve ads through Google AdMob.</p>
 
-    <h2>1. Account, Profile &amp; DOB Privacy</h2>
+    <h2>1. Account, Profile &amp; Data Stored in Cloud Firestore</h2>
     <ul>
-      <li><strong>Authentication (Firebase Auth):</strong> Sign in via Guest/Anonymous login or Google Sign-In.</li>
-      <li><strong>Public Profile:</strong> Display Name, Avatar, Level/EXP badge, Gender, Rank badge, Player Tag, and <em>computed age</em>.</li>
-      <li><strong>Private Data:</strong> Exact Date of Birth (DOB), email address, authentication tokens, Spy role, and secret round words are never shared with other players.</li>
+      <li><strong>Authentication (Firebase Auth):</strong> You may sign in with Anonymous/Guest login or Google Sign-In.</li>
+      <li><strong>Public Profile (visible to other players):</strong> Display Name, Avatar/DP selection, Level/EXP, Gender label, Rank tier, Player Tag, wins/matches count, and <em>computed age</em> derived from your DOB.</li>
+      <li><strong>Strictly Private Account Data (owner/admin only):</strong> Exact Date of Birth (DOB, defaulting to <code>2000-01-01</code>), email address, authentication metadata, virtual coin wallet balance and transaction history, daily task claims, friends list, blocked users list, and incoming room invites.</li>
+      <li><strong>Game &amp; Hangout Rooms:</strong> Room code/title, seat lists, ready/vote statuses, and in-room text chat messages. Secret round roles and secret words are never broadcast in public room documents during active play.</li>
+      <li><strong>Custom Word Submissions &amp; Safety Reports:</strong> User-submitted word pairs enter a moderation queue before going live. UGC abuse/safety reports include reporter UID, target UID, context, room code, and reason for moderator review.</li>
     </ul>
 
-    <h2>2. Microphone &amp; Live Voice Rooms (LiveKit)</h2>
-    <p>MastiRoom requests Android <code>RECORD_AUDIO</code> strictly for live voice turns and hangout audio rooms. Audio is transmitted in real time via LiveKit (EU Frankfurt) and is <strong>not</strong> recorded or permanently stored by MastiRoom.</p>
+    <h2>2. Microphone &amp; Live Voice Audio (LiveKit)</h2>
+    <p>MastiRoom requests Android <code>RECORD_AUDIO</code> and <code>MODIFY_AUDIO_SETTINGS</code> solely to power live voice turns in game rooms and hangout rooms. Real-time audio is routed via encrypted WebRTC through LiveKit Cloud (EU Frankfurt). <strong>Voice audio is NOT recorded, archived, or stored by MastiRoom.</strong></p>
 
-    <h2>3. Advertising &amp; Consent (Google AdMob)</h2>
-    <p>MastiRoom uses Google AdMob for banner ads and optional rewarded video ads. Where required by law (e.g., EEA/UK), Google User Messaging Platform (UMP) consent is checked before requesting personalized ads.</p>
+    <h2>3. Advertising, Consent &amp; Analytics (Google AdMob &amp; Firebase)</h2>
+    <ul>
+      <li><strong>Google AdMob:</strong> MastiRoom shows banner ads and optional user-initiated rewarded video ads (for virtual in-app coins). AdMob may process the Google Advertising ID (<code>AD_ID</code>), IP-derived approximate location, and device diagnostics to serve and measure ads.</li>
+      <li><strong>User Messaging Platform (UMP):</strong> Where required by law (e.g., EEA/UK), MastiRoom prompts for ad consent before requesting personalized ads. When consent is declined or not required, MastiRoom requests non-personalized ads (<code>requestNonPersonalizedAdsOnly</code>).</li>
+      <li><strong>Firebase Measurement / Diagnostics:</strong> Basic app diagnostics and Firebase configuration analytics may be processed to keep the app stable and detect crashes or service errors.</li>
+    </ul>
 
-    <h2>4. Safety, Moderation &amp; Data Retention</h2>
-    <p>In-app safety tools allow players to report abusive behavior and block other users. Reports are stored in Cloud Firestore for moderation review. Account data is retained while your account is active and deleted when you delete your account.</p>
+    <h2>4. Data Security &amp; Encryption in Transit</h2>
+    <p>All network traffic between MastiRoom, Firebase Auth/Firestore, LiveKit Cloud (<code>wss://</code>), and our token/authority APIs (<code>https://</code>) uses TLS/HTTPS encryption. Android cleartext HTTP traffic and device backup extraction (<code>allowBackup=false</code>) are disabled.</p>
 
-    <h2>5. Account &amp; Data Deletion</h2>
-    <p>Delete your account directly inside the app via <strong>Profile &rarr; Delete Account</strong>, or use our web deletion instructions at <a href="/delete-account.html">delete-account.html</a>.</p>
+    <h2>5. Third-Party Service Providers</h2>
+    <ul>
+      <li>Google Firebase (Auth, Cloud Firestore, Hosting)</li>
+      <li>LiveKit Cloud (real-time WebRTC audio transport)</li>
+      <li>Google AdMob &amp; UMP SDK (advertising and consent)</li>
+      <li>Expo / EAS Updates (over-the-air JS update delivery)</li>
+    </ul>
 
-    <h2>6. Contact &amp; Support</h2>
-    <p>Questions or privacy requests: <a href="mailto:jaidwivediofficial@gmail.com">jaidwivediofficial@gmail.com</a></p>
+    <h2>6. Children&rsquo;s Privacy</h2>
+    <p>MastiRoom is a general social party game and is <strong>not directed at children under 13</strong>. We do not knowingly collect personal information from children under 13. If you believe a child has submitted personal data, email <a href="mailto:jaidwivediofficial@gmail.com">jaidwivediofficial@gmail.com</a> for prompt removal.</p>
+
+    <h2>7. Data Retention &amp; Account Deletion</h2>
+    <p>Account data is retained while your account remains active. You can permanently delete your account and associated data immediately inside the app via <strong>Profile &rarr; Delete Account</strong>, or request web deletion at <a href="/delete-account.html">delete-account.html</a>.</p>
+
+    <h2>8. Contact &amp; Updates</h2>
+    <p>For privacy questions or requests, contact <a href="mailto:jaidwivediofficial@gmail.com">jaidwivediofficial@gmail.com</a>. Updates to this policy will be posted on this page with a revised effective date.</p>
+
+    <nav>
+      <a href="/">Home</a> &bull;
+      <a href="/terms.html">Terms of Service</a> &bull;
+      <a href="/delete-account.html">Delete Account</a> &bull;
+      <a href="/app-ads.txt">app-ads.txt</a>
+    </nav>
   </main>
 </body>
 </html>
