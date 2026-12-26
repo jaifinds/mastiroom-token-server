@@ -9,7 +9,12 @@ import type * as LiveKitClientMod from 'livekit-client';
 import type * as AdMobMod from 'react-native-google-mobile-ads';
 import { ENV_CONFIG, validateProductionEnv } from '@/config';
 import type { AdMobClientDriver } from '@/services/ads';
-import type { FirebaseClientBundle, FirebaseAuthUser } from '@/services/firebase';
+import {
+  initFirebaseAuthWithPersistence,
+  type AsyncStorageLike,
+  type FirebaseClientBundle,
+  type FirebaseAuthUser,
+} from '@/services/firebase';
 import type { LiveKitClientDriver } from '@/services/livekit';
 import { registerProductionDrivers } from '@/services/ServiceContainer';
 import type { AdConsentState, MicPermissionState } from '@/types';
@@ -65,20 +70,34 @@ function buildFirebaseBundle(): FirebaseClientBundle {
         });
 
   // Persist Firebase Auth sessions across app restarts using AsyncStorage on React Native.
-  let auth: FirebaseAuthMod.Auth;
+  // In firebase@13.5.1, require('firebase/auth') hits the CJS entry which omits
+  // getReactNativePersistence; initFirebaseAuthWithPersistence checks firebase/auth,
+  // @firebase/auth, and falls back to an exact LOCAL AsyncStorage Persistence class
+  // (NEVER calling getAuth() before initializeAuth() or silently dropping to memory-only auth).
+  let rnGetReactNativePersistence: ((storage: AsyncStorageLike) => unknown) | undefined;
   try {
-    const rnAuth = fbAuth as typeof FirebaseAuthMod & {
-      getReactNativePersistence?: (storage: unknown) => FirebaseAuthMod.Persistence;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const coreAuth = require('@firebase/auth') as {
+      getReactNativePersistence?: (storage: AsyncStorageLike) => unknown;
     };
-    auth =
-      typeof rnAuth.getReactNativePersistence === 'function'
-        ? fbAuth.initializeAuth(app, {
-            persistence: rnAuth.getReactNativePersistence(asyncStorage),
-          })
-        : fbAuth.getAuth(app);
+    rnGetReactNativePersistence = coreAuth.getReactNativePersistence;
   } catch {
-    auth = fbAuth.getAuth(app);
+    rnGetReactNativePersistence = undefined;
   }
+
+  const fbAuthWithRn = fbAuth as typeof FirebaseAuthMod & {
+    getReactNativePersistence?: (storage: AsyncStorageLike) => unknown;
+  };
+  const { auth, persistenceSource, reusedExisting } = initFirebaseAuthWithPersistence({
+    app,
+    storage: asyncStorage as unknown as AsyncStorageLike,
+    initializeAuth: (a, d) =>
+      fbAuth.initializeAuth(a, d as FirebaseAuthMod.Dependencies),
+    getAuth: (a) => fbAuth.getAuth(a),
+    getReactNativePersistence: fbAuthWithRn.getReactNativePersistence,
+    rnGetReactNativePersistence,
+  });
+  console.warn('[MastiRoom Auth] Initialized', { persistenceSource, reusedExisting });
   const db = fbStore.getFirestore(app);
 
   const splitSegments = (path: string): [string, ...string[]] => {
@@ -92,6 +111,12 @@ function buildFirebaseBundle(): FirebaseClientBundle {
   return {
     auth: {
       getCurrentUser: () => mapFirebaseUser(auth.currentUser),
+      waitForAuthReady: async () => {
+        const readyFn = (auth as { authStateReady?: () => Promise<void> }).authStateReady;
+        if (typeof readyFn === 'function') {
+          await readyFn.call(auth);
+        }
+      },
       onAuthStateChanged: (listener) =>
         fbAuth.onAuthStateChanged(auth, (u) => listener(mapFirebaseUser(u))),
       signInAnonymously: async () => {

@@ -161,6 +161,23 @@ export class FirebaseAuthenticationService implements AuthenticationService {
 
     // Fast restore from AsyncStorage cache so app reopen stays signed in immediately.
     const cached = await loadPersistedSession();
+
+    // Wait for Firebase Auth AsyncStorage hydration (authStateReady when available,
+    // capped at 5s so slow cold starts like Samsung Galaxy M10s never prematurely log out).
+    if (this.fb.auth.waitForAuthReady) {
+      let waitTimer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          this.fb.auth.waitForAuthReady().catch(() => undefined),
+          new Promise<void>((resolve) => {
+            waitTimer = setTimeout(resolve, 5000);
+          }),
+        ]);
+      } finally {
+        if (waitTimer) clearTimeout(waitTimer);
+      }
+    }
+
     const fbUser = this.fb.auth.getCurrentUser();
 
     if (fbUser) {
@@ -181,7 +198,7 @@ export class FirebaseAuthenticationService implements AuthenticationService {
       }
     }
 
-    // Wait briefly for Firebase Auth's persisted AsyncStorage hydration if listener is available
+    // Fallback wait for Firebase Auth's initial onAuthStateChanged callback
     if (this.fb.auth.onAuthStateChanged) {
       const resolvedUser = await new Promise<ReturnType<typeof this.fb.auth.getCurrentUser>>(
         (resolve) => {
@@ -192,7 +209,7 @@ export class FirebaseAuthenticationService implements AuthenticationService {
               unsub();
               resolve(this.fb.auth.getCurrentUser());
             }
-          }, 1500);
+          }, 5000);
           const unsub = this.fb.auth.onAuthStateChanged!((u) => {
             if (!done) {
               done = true;

@@ -14,6 +14,7 @@ export interface FirebaseAuthUser {
 
 export interface FirebaseAuthDriver {
   getCurrentUser(): FirebaseAuthUser | null;
+  waitForAuthReady?(): Promise<void>;
   onAuthStateChanged?(listener: (user: FirebaseAuthUser | null) => void): () => void;
   signInAnonymously(): Promise<FirebaseAuthUser>;
   signInWithGoogleIdToken(idToken: string): Promise<FirebaseAuthUser>;

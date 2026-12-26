@@ -30,6 +30,7 @@ import {
   WelcomeScreenModal,
 } from '@/components/modals';
 import { bootstrapProductionDrivers } from '@/services/bootstrapProduction';
+import { resolveStartupRoute } from '@/services/firebase';
 import { services } from '@/services/ServiceContainer';
 import {
   hasSeenInstallWelcome,
@@ -299,7 +300,9 @@ function SpyVoiceApp() {
     />
   );
 
-  if (isRestoringSession && !player) {
+  const startupRoute = resolveStartupRoute(isRestoringSession, Boolean(player));
+
+  if (startupRoute === 'loading') {
     return (
       <View
         style={{
@@ -315,7 +318,7 @@ function SpyVoiceApp() {
     );
   }
 
-  if (!player) {
+  if (startupRoute === 'login' || !player) {
     return (
       <>
         <StatusBar style="light" />
