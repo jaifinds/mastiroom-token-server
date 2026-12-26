@@ -23,6 +23,7 @@ import {
   CreateRoomModal,
   EconomyDrawerModal,
   FriendsModal,
+  InsufficientCoinsModal,
   JoinCodeModal,
   ProfileModal,
   SubmitWordsModal,
@@ -264,6 +265,40 @@ function SpyVoiceApp() {
     [game],
   );
 
+  const renderInsufficientCoinsModal = () => (
+    <InsufficientCoinsModal
+      visible={game.insufficientCoinsPrompt !== null}
+      label={game.insufficientCoinsPrompt?.label ?? 'this match'}
+      currentBalance={walletState.wallet.balance}
+      requiredCoins={game.insufficientCoinsPrompt?.requiredCoins ?? 0}
+      nextAdRewardCoins={walletState.nextAdRewardCoins}
+      isAdLoading={walletState.isAdLoading}
+      adWaitSecondsLeft={walletState.adWaitSecondsLeft}
+      feedback={walletState.feedback}
+      onWatchAd={() => {
+        void walletState.watchRewardedAd();
+      }}
+      onOpenFreeCoins={() => {
+        game.clearInsufficientCoinsPrompt();
+        if (game.room) {
+          void game.leaveRoom().then(() => {
+            setShowModeSelect(false);
+            setShowVoiceRoomsHub(false);
+            setOpenEconomyTrigger((n) => n + 1);
+          });
+          return;
+        }
+        setShowModeSelect(false);
+        setShowVoiceRoomsHub(false);
+        setOpenEconomyTrigger((n) => n + 1);
+      }}
+      onClose={() => {
+        walletState.clearFeedback();
+        game.clearInsufficientCoinsPrompt();
+      }}
+    />
+  );
+
   if (isRestoringSession && !player) {
     return (
       <View
@@ -322,6 +357,9 @@ function SpyVoiceApp() {
           isTransitioning={game.isTransitioning}
           isInterstitialShowing={game.isInterstitialShowing}
           autoStartCountdown={game.autoStartCountdown}
+          isVoiceReconnecting={game.isVoiceReconnecting}
+          wordSubmissions={tasksState.submissions}
+          onSubmitWordPair={(cat, v, s) => tasksState.submitWordPair(cat, v, s, player.id)}
           errorMessage={game.errorMessage}
           onClearError={game.clearError}
           onClearFriendsFeedback={friendsState.clearFeedback}
@@ -363,6 +401,7 @@ function SpyVoiceApp() {
           }}
           onSendChat={game.sendRoomChat}
         />
+        {renderInsufficientCoinsModal()}
       </>
     );
   }
@@ -375,6 +414,7 @@ function SpyVoiceApp() {
           player={player}
           room={hangout.activeRoom}
           voice={hangout.voice}
+          isVoiceReconnecting={hangout.isVoiceReconnecting}
           errorMessage={hangout.errorMessage}
           onClearError={hangout.clearError}
           onLeave={() => {
@@ -535,6 +575,7 @@ function SpyVoiceApp() {
             void walletState.equipCosmetic(id);
           }}
         />
+        {renderInsufficientCoinsModal()}
       </>
     );
   }
@@ -691,6 +732,7 @@ function SpyVoiceApp() {
           setShowWelcomeScreen(false);
         }}
       />
+      {renderInsufficientCoinsModal()}
     </>
   );
 }

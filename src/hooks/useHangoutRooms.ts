@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { computeAgeFromDob } from '@/domain';
+import { shouldReconnectVoiceOnResume } from '@/domain/voiceRecovery';
 import { services } from '@/services/ServiceContainer';
 import type {
   CreateHangoutRoomInput,
@@ -17,12 +19,19 @@ export function useHangoutRooms(
   const [rooms, setRooms] = useState<HangoutVoiceRoom[]>([]);
   const [activeRoom, setActiveRoom] = useState<HangoutVoiceRoom | null>(null);
   const [voice, setVoice] = useState<VoiceRoomState>(() => services.voice.getState());
+  const [isVoiceReconnecting, setIsVoiceReconnecting] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   const activeRoomIdRef = useRef<string | null>(null);
+  const activeRoomRef = useRef<HangoutVoiceRoom | null>(null);
+  const appStateRef = useRef(AppState.currentState);
   const unsubRoomRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    activeRoomRef.current = activeRoom;
+  }, [activeRoom]);
 
   const buildParticipant = useCallback((): CreateHangoutRoomInput['host'] | null => {
     if (!player) return null;
@@ -48,6 +57,9 @@ export function useHangoutRooms(
     const unsubVoice = services.voice.subscribe((nextVoice) => {
       if (!mountedRef.current) return;
       setVoice(nextVoice);
+      if (nextVoice.connectionState === 'connected') {
+        setIsVoiceReconnecting(false);
+      }
       if (activeRoomIdRef.current) {
         services.hangout.setSpeakingParticipants(
           activeRoomIdRef.current,
@@ -55,13 +67,38 @@ export function useHangoutRooms(
         );
       }
     });
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      const prev = appStateRef.current;
+      appStateRef.current = nextState;
+      // Returning from background: keep session alive and gently reconnect LiveKit if dropped
+      if (
+        prev !== 'active' &&
+        nextState === 'active' &&
+        activeRoomRef.current &&
+        player &&
+        shouldReconnectVoiceOnResume(services.voice.getState().connectionState, true)
+      ) {
+        const currentRoom = activeRoomRef.current;
+        setIsVoiceReconnecting(true);
+        void services.voice
+          .connect(
+            currentRoom.roomId,
+            player.id,
+            currentRoom.participants.map((p) => p.id),
+          )
+          .finally(() => {
+            if (mountedRef.current) setIsVoiceReconnecting(false);
+          });
+      }
+    });
     return () => {
       mountedRef.current = false;
       unsubList();
       unsubVoice();
+      appSub.remove();
       unsubRoomRef.current?.();
     };
-  }, []);
+  }, [player]);
 
   const attachRoom = useCallback(
     async (room: HangoutVoiceRoom, localPlayerId: string) => {
@@ -207,6 +244,7 @@ export function useHangoutRooms(
     rooms,
     activeRoom,
     voice,
+    isVoiceReconnecting,
     isBusy,
     errorMessage,
     clearError,

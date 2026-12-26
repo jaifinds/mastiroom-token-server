@@ -13,3 +13,5 @@ export * from './SubmitWordsModal';
 export * from './PlayerPreviewModal';
 export * from './WelcomeScreenModal';
 export * from './AdminConsoleModal';
+export * from './RoomSidebarDrawer';
+export * from './InsufficientCoinsModal';

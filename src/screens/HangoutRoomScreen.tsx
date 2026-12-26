@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -15,7 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { AvatarBadge, BannerAdSlot } from '@/components/ui';
-import { PlayerPreviewModal } from '@/components/modals';
+import { PlayerPreviewModal, RoomSidebarDrawer } from '@/components/modals';
 import { useKeyboardHeight } from '@/hooks';
 import { INPUT_LIMITS } from '@/security';
 import { isUserBlocked } from '@/services/firebase';
@@ -34,6 +35,7 @@ interface HangoutRoomScreenProps {
   player: PlayerProfile;
   room: HangoutVoiceRoom;
   voice: VoiceRoomState;
+  isVoiceReconnecting?: boolean;
   errorMessage: string | null;
   onClearError: () => void;
   onLeave: () => void;
@@ -76,6 +78,7 @@ export function HangoutRoomScreen({
   player,
   room,
   voice,
+  isVoiceReconnecting = false,
   errorMessage,
   onClearError,
   onLeave,
@@ -85,6 +88,9 @@ export function HangoutRoomScreen({
 }: HangoutRoomScreenProps) {
   const [chatDraft, setChatDraft] = useState('');
   const [previewUser, setPreviewUser] = useState<HangoutParticipant | null>(null);
+  const [menuVisible, setMenuVisible] = useState(false);
+  const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
+  const [safetyPickerVisible, setSafetyPickerVisible] = useState(false);
   const chatScrollRef = useRef<ScrollView>(null);
   const keyboardHeight = useKeyboardHeight();
   const isKeyboardOpen = keyboardHeight > 0;
@@ -97,15 +103,27 @@ export function HangoutRoomScreen({
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (safetyPickerVisible) {
+        setSafetyPickerVisible(false);
+        return true;
+      }
+      if (menuVisible) {
+        setMenuVisible(false);
+        return true;
+      }
       if (previewUser) {
         setPreviewUser(null);
         return true;
       }
-      onLeave();
+      if (leaveConfirmVisible) {
+        setLeaveConfirmVisible(false);
+        return true;
+      }
+      setLeaveConfirmVisible(true);
       return true;
     });
     return () => sub.remove();
-  }, [onLeave, previewUser]);
+  }, [leaveConfirmVisible, menuVisible, previewUser, safetyPickerVisible]);
 
   const seats = Array.from({ length: room.maxSeats }, (_, idx) =>
     room.participants.find((p) => p.seatIndex === idx) ?? null,
@@ -132,12 +150,12 @@ export function HangoutRoomScreen({
           {/* Header */}
           <View style={styles.header}>
             <Pressable
-              onPress={onLeave}
+              onPress={() => setMenuVisible(true)}
               accessibilityRole="button"
-              accessibilityLabel="Leave voice room"
+              accessibilityLabel="Open room menu"
               style={styles.iconBtn}
             >
-              <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
+              <Ionicons name="menu" size={22} color="#FFFFFF" />
             </Pressable>
 
             <View style={styles.headerCopy}>
@@ -156,9 +174,20 @@ export function HangoutRoomScreen({
             </View>
 
             <View style={styles.liveChip}>
-              <View style={styles.liveDot} />
+              <View
+                style={[
+                  styles.liveDot,
+                  (isVoiceReconnecting || voice.connectionState === 'reconnecting') && {
+                    backgroundColor: '#FACC15',
+                  },
+                ]}
+              />
               <Text style={styles.liveLabel}>
-                {voice.connectionState === 'connected' ? 'LIVE' : 'AUDIO'}
+                {isVoiceReconnecting || voice.connectionState === 'reconnecting'
+                  ? 'Reconnecting...'
+                  : voice.connectionState === 'connected'
+                    ? 'LIVE'
+                    : 'AUDIO'}
               </Text>
             </View>
           </View>
@@ -329,7 +358,7 @@ export function HangoutRoomScreen({
             </Pressable>
 
             <Pressable
-              onPress={onLeave}
+              onPress={() => setLeaveConfirmVisible(true)}
               accessibilityRole="button"
               accessibilityLabel="Leave hangout room"
               style={[styles.controlBtn, styles.leaveBtn]}
@@ -355,6 +384,76 @@ export function HangoutRoomScreen({
           localXp={previewUser?.id === player.id ? player.xp : undefined}
           onClose={() => setPreviewUser(null)}
         />
+
+        <RoomSidebarDrawer
+          visible={menuVisible}
+          title={room.title}
+          subtitle={`${topic.emoji} ${topic.label} • ${room.participants.length}/${room.maxSeats} listening`}
+          isMicEnabled={voice.isMicEnabled}
+          isSpeakerEnabled={voice.isSpeakerEnabled}
+          leaveLabel="Leave Room"
+          onClose={() => setMenuVisible(false)}
+          onToggleMic={onToggleMic}
+          onToggleSpeaker={onToggleSpeaker}
+          onOpenSafetyReport={() => setSafetyPickerVisible(true)}
+          onRequestLeave={() => setLeaveConfirmVisible(true)}
+        />
+
+        <Modal visible={safetyPickerVisible} transparent animationType="fade" statusBarTranslucent>
+          <Pressable style={styles.overlayBackdrop} onPress={() => setSafetyPickerVisible(false)}>
+            <Pressable style={styles.overlayCard} onPress={(e) => e.stopPropagation()}>
+              <Text style={styles.overlayTitle}>Safety &amp; Report</Text>
+              <Text style={styles.overlayBody}>Tap a member to report or block them.</Text>
+              {room.participants.filter((p) => p.id !== player.id).length === 0 ? (
+                <Text style={styles.overlayBody}>No other members in this room right now.</Text>
+              ) : (
+                room.participants
+                  .filter((p) => p.id !== player.id)
+                  .map((p) => (
+                    <Pressable
+                      key={p.id}
+                      onPress={() => {
+                        setSafetyPickerVisible(false);
+                        setPreviewUser(p);
+                      }}
+                      style={styles.safetyRowBtn}
+                    >
+                      <Text style={styles.safetyRowText}>{p.displayName}</Text>
+                      <Ionicons name="shield-outline" size={16} color="#FCA5A5" />
+                    </Pressable>
+                  ))
+              )}
+              <Pressable onPress={() => setSafetyPickerVisible(false)} style={styles.stayBtn}>
+                <Text style={styles.stayText}>Close</Text>
+              </Pressable>
+            </Pressable>
+          </Pressable>
+        </Modal>
+
+        <Modal visible={leaveConfirmVisible} transparent animationType="fade" statusBarTranslucent>
+          <View style={styles.overlayBackdrop}>
+            <View style={styles.overlayCard}>
+              <Text style={styles.overlayTitle}>Leave this room?</Text>
+              <Text style={styles.overlayBody}>
+                You can rejoin anytime from the Voice Rooms hub. No coins are deducted.
+              </Text>
+              <View style={styles.overlayActions}>
+                <Pressable onPress={() => setLeaveConfirmVisible(false)} style={styles.stayBtn}>
+                  <Text style={styles.stayText}>Stay</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setLeaveConfirmVisible(false);
+                    onLeave();
+                  }}
+                  style={styles.leaveConfirmBtn}
+                >
+                  <Text style={styles.stayText}>Leave Room</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </SafeAreaView>
     </LinearGradient>
   );
@@ -396,6 +495,50 @@ const styles = StyleSheet.create({
   },
   liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#4ADE80' },
   liveLabel: { color: '#FFFFFF', fontSize: 10, fontWeight: '900' },
+  overlayBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(4,12,38,0.78)',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.lg,
+  },
+  overlayCard: {
+    backgroundColor: '#103582',
+    borderRadius: Radii.xl,
+    borderWidth: 1.5,
+    borderColor: 'rgba(147,197,253,0.45)',
+    padding: Spacing.xl,
+    gap: Spacing.sm,
+  },
+  overlayTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900', textAlign: 'center' },
+  overlayBody: { color: '#E0F2FE', fontSize: 13, textAlign: 'center', lineHeight: 18 },
+  overlayActions: { flexDirection: 'row', gap: Spacing.sm, marginTop: 6 },
+  stayBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: Radii.pill,
+    backgroundColor: '#22C55E',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  leaveConfirmBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: Radii.pill,
+    backgroundColor: '#DC2626',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stayText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '900' },
+  safetyRowBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 42,
+    borderRadius: Radii.md,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    paddingHorizontal: Spacing.md,
+  },
+  safetyRowText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
   errorBar: {
     marginHorizontal: Spacing.md,
     flexDirection: 'row',

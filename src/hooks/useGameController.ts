@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { ECONOMY_CONFIG, GAME_ROOM_CONFIG, GAME_TIMERS, STAKES_CONFIG } from '@/constants';
 import { computeAgeFromDob } from '@/domain';
+import { isActiveMidGamePhase, shouldReconnectVoiceOnResume } from '@/domain/voiceRecovery';
 import {
   RATE_LIMIT_POLICIES,
   checkChatLeaksSecretWord,
@@ -28,6 +30,12 @@ export interface LevelUpFeedback {
   xpAwarded: number;
 }
 
+export interface InsufficientCoinsPrompt {
+  requiredCoins: number;
+  currentBalance: number;
+  label: string;
+}
+
 export function useGameController(
   player: PlayerProfile | null,
   equippedAvatarId: string,
@@ -48,11 +56,20 @@ export function useGameController(
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [isInterstitialShowing, setIsInterstitialShowing] = useState(false);
   const [autoStartCountdown, setAutoStartCountdown] = useState<number | null>(null);
+  const [isVoiceReconnecting, setIsVoiceReconnecting] = useState(false);
+  const [insufficientCoinsPrompt, setInsufficientCoinsPrompt] =
+    useState<InsufficientCoinsPrompt | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   const activeRoomIdRef = useRef<string | null>(null);
+  const roomRef = useRef<RoomPublicState | null>(null);
+  const appStateRef = useRef(AppState.currentState);
   const phaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    roomRef.current = room;
+  }, [room]);
   const autoStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoStartTickRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const honorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -138,8 +155,37 @@ export function useGameController(
     const unsubVoice = services.voice.subscribe((nextVoice) => {
       if (!mountedRef.current) return;
       setVoice(nextVoice);
+      if (nextVoice.connectionState === 'connected') {
+        setIsVoiceReconnecting(false);
+      }
       if (activeRoomIdRef.current) {
         services.room.setSpeakingPlayers(activeRoomIdRef.current, nextVoice.speakingPlayerIds);
+      }
+    });
+
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      const prev = appStateRef.current;
+      appStateRef.current = nextState;
+      // Minimize/background keeps session alive with ZERO exit penalty.
+      // Returning to foreground gently reconnects LiveKit if the socket dropped.
+      if (
+        prev !== 'active' &&
+        nextState === 'active' &&
+        roomRef.current &&
+        player &&
+        shouldReconnectVoiceOnResume(services.voice.getState().connectionState, true)
+      ) {
+        const activeRoom = roomRef.current;
+        setIsVoiceReconnecting(true);
+        void services.voice
+          .connect(
+            activeRoom.roomCode,
+            player.id,
+            activeRoom.players.map((p) => p.id),
+          )
+          .finally(() => {
+            if (mountedRef.current) setIsVoiceReconnecting(false);
+          });
       }
     });
 
@@ -149,10 +195,11 @@ export function useGameController(
       clearAutoStartTimers();
       clearHonorTimer();
       unsubVoice();
+      appSub.remove();
       unsubRoomRef.current?.();
       unsubHonorRef.current?.();
     };
-  }, [clearAutoStartTimers, clearHonorTimer, clearPhaseTimer]);
+  }, [clearAutoStartTimers, clearHonorTimer, clearPhaseTimer, player]);
 
   // Sync updated profile (name, DP, badge, level) into active room immediately
   useEffect(() => {
@@ -326,6 +373,9 @@ export function useGameController(
         }
 
         if (entryFee > 0 && services.economy.getWallet().balance < entryFee) {
+          const bal = services.economy.getWallet().balance;
+          const label = stakeTier === 'ranked' ? 'Ranked Match' : 'Classic Match';
+          setInsufficientCoinsPrompt({ requiredCoins: entryFee, currentBalance: bal, label });
           setErrorMessage(
             `You need ${entryFee} coins for ${stakeTier === 'ranked' ? 'Ranked' : 'Classic'}. Watch an ad to earn coins!`,
           );
@@ -408,9 +458,15 @@ export function useGameController(
         // Charge the room's entry fee on join-by-code too (closes free-Ranked-entry exploit)
         const joinFee = result.state.entryFee > 0 ? result.state.entryFee : 0;
         if (joinFee > 0) {
-          if (services.economy.getWallet().balance < joinFee) {
+          const bal = services.economy.getWallet().balance;
+          if (bal < joinFee) {
             await services.room.leaveRoom(result.state.roomId, player.id);
             const msg = `You need ${joinFee} coins to join room ${result.state.roomCode}. Watch an ad to earn coins!`;
+            setInsufficientCoinsPrompt({
+              requiredCoins: joinFee,
+              currentBalance: bal,
+              label: `Room ${result.state.roomCode}`,
+            });
             setErrorMessage(msg);
             return { ok: false, error: msg };
           }
@@ -450,12 +506,7 @@ export function useGameController(
       const roomId = activeRoomIdRef.current;
       if (roomId && player) {
         const activeRoom = services.room.getRoomState(roomId);
-        const isMidGame =
-          activeRoom !== null &&
-          (activeRoom.phase === 'CATEGORY_VOTE' ||
-            activeRoom.phase === 'WORD_REVEAL' ||
-            activeRoom.phase === 'DISCUSSION' ||
-            activeRoom.phase === 'PLAYER_VOTE');
+        const isMidGame = activeRoom !== null && isActiveMidGamePhase(activeRoom.phase);
         if (options?.applyExitPenalty && isMidGame) {
           const penaltyRes = await services.economy.deductEarlyExitPenalty(
             activeRoom.roomId,
@@ -628,6 +679,11 @@ export function useGameController(
     if (!room || room.phase !== 'RESULTS' || isTransitioning) return;
     const fee = room.entryFee > 0 ? room.entryFee : 0;
     if (fee > 0 && services.economy.getWallet().balance < fee) {
+      setInsufficientCoinsPrompt({
+        requiredCoins: fee,
+        currentBalance: services.economy.getWallet().balance,
+        label: 'Next Round',
+      });
       setErrorMessage(
         `You need ${fee} coins to play the next round. Watch an ad to earn coins!`,
       );
@@ -756,6 +812,7 @@ export function useGameController(
   );
 
   const clearError = useCallback(() => setErrorMessage(null), []);
+  const clearInsufficientCoinsPrompt = useCallback(() => setInsufficientCoinsPrompt(null), []);
 
   const sendRoomChat = useCallback(
     (rawMessage: string): { ok: boolean; errorMessage?: string } => {
@@ -815,6 +872,9 @@ export function useGameController(
     isTransitioning,
     isInterstitialShowing,
     autoStartCountdown,
+    isVoiceReconnecting,
+    insufficientCoinsPrompt,
+    clearInsufficientCoinsPrompt,
     errorMessage,
     clearError,
     refreshActiveRooms,

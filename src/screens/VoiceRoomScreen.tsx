@@ -30,17 +30,21 @@ import {
   FriendsModal,
   PlayerPreviewModal,
   ResultsModal,
+  RoomSidebarDrawer,
   RulesModal,
+  SubmitWordsModal,
   WordRevealOverlay,
 } from '@/components/modals';
 import { BannerAdSlot } from '@/components/ui';
 import { ECONOMY_CONFIG } from '@/constants';
+import { computeExitPenalty, isActiveMidGamePhase } from '@/domain/voiceRecovery';
 import { useCountdown, useKeyboardHeight, type LevelUpFeedback } from '@/hooks';
 import { INPUT_LIMITS } from '@/security';
 import { services } from '@/services/ServiceContainer';
 import { Colors, Radii, Shadows, Spacing, Typography } from '@/theme';
 import type {
   CategoryId,
+  CustomWordSubmission,
   FriendEntry,
   HonorAnnouncement,
   PlayerProfile,
@@ -72,6 +76,13 @@ interface VoiceRoomScreenProps {
   isTransitioning: boolean;
   isInterstitialShowing: boolean;
   autoStartCountdown?: number | null;
+  isVoiceReconnecting?: boolean;
+  wordSubmissions?: CustomWordSubmission[];
+  onSubmitWordPair?: (
+    categoryId: CategoryId | null,
+    villagerWord: string,
+    spyWord: string,
+  ) => Promise<{ ok: boolean; errorMessage?: string }>;
   errorMessage: string | null;
   onClearError: () => void;
   onClearFriendsFeedback: () => void;
@@ -121,6 +132,9 @@ export function VoiceRoomScreen({
   isTransitioning,
   isInterstitialShowing,
   autoStartCountdown = null,
+  isVoiceReconnecting = false,
+  wordSubmissions = [],
+  onSubmitWordPair,
   errorMessage,
   onClearError,
   onClearFriendsFeedback,
@@ -147,6 +161,8 @@ export function VoiceRoomScreen({
   const [rulesVisible, setRulesVisible] = useState(false);
   const [friendsVisible, setFriendsVisible] = useState(false);
   const [menuVisible, setMenuVisible] = useState(false);
+  const [submitWordsVisible, setSubmitWordsVisible] = useState(false);
+  const [safetyPickerVisible, setSafetyPickerVisible] = useState(false);
   const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
   const [previewPlayer, setPreviewPlayer] = useState<RoomPlayer | null>(null);
   const [copied, setCopied] = useState(false);
@@ -196,20 +212,13 @@ export function VoiceRoomScreen({
     }
   };
 
-  const isMidGameActive =
-    room.phase === 'CATEGORY_VOTE' ||
-    room.phase === 'WORD_REVEAL' ||
-    room.phase === 'DISCUSSION' ||
-    room.phase === 'PLAYER_VOTE';
-  const actualExitPenalty = Math.min(coinBalance, ECONOMY_CONFIG.earlyExitPenaltyCoins);
+  const isMidGameActive = isActiveMidGamePhase(room.phase);
+  const exitInfo = computeExitPenalty(room.phase, coinBalance, ECONOMY_CONFIG.earlyExitPenaltyCoins);
+  const actualExitPenalty = exitInfo.deduction;
 
   const handleMenuExitPress = () => {
     setMenuVisible(false);
-    if (isMidGameActive) {
-      setLeaveConfirmVisible(true);
-      return;
-    }
-    onLeaveRoom(false);
+    setLeaveConfirmVisible(true);
   };
 
   const handleShareInvite = async () => {
@@ -225,6 +234,14 @@ export function VoiceRoomScreen({
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (safetyPickerVisible) {
+        setSafetyPickerVisible(false);
+        return true;
+      }
+      if (submitWordsVisible) {
+        setSubmitWordsVisible(false);
+        return true;
+      }
       if (previewPlayer) {
         setPreviewPlayer(null);
         return true;
@@ -241,15 +258,23 @@ export function VoiceRoomScreen({
         setFriendsVisible(false);
         return true;
       }
-      if (isMidGameActive) {
-        setLeaveConfirmVisible(true);
+      if (leaveConfirmVisible) {
+        setLeaveConfirmVisible(false);
         return true;
       }
-      onLeaveRoom(false);
+      setLeaveConfirmVisible(true);
       return true;
     });
     return () => sub.remove();
-  }, [friendsVisible, isMidGameActive, menuVisible, onLeaveRoom, previewPlayer, rulesVisible]);
+  }, [
+    friendsVisible,
+    leaveConfirmVisible,
+    menuVisible,
+    previewPlayer,
+    rulesVisible,
+    safetyPickerVisible,
+    submitWordsVisible,
+  ]);
 
   const localPlayer = room.players.find((p) => p.id === player.id);
   const canVoteOthers = room.phase === 'PLAYER_VOTE' && !(localPlayer?.hasVotedPlayer ?? false);
@@ -401,6 +426,13 @@ export function VoiceRoomScreen({
             errorMessage={voice.errorMessage}
             onRetry={onRetryMicPermission}
           />
+
+          {isVoiceReconnecting || voice.connectionState === 'reconnecting' ? (
+            <View style={styles.reconnectPill}>
+              <Ionicons name="sync" size={14} color="#FEF08A" />
+              <Text style={styles.reconnectText}>Reconnecting voice...</Text>
+            </View>
+          ) : null}
 
           {errorMessage ? (
             <View style={styles.errorPill}>
@@ -645,7 +677,7 @@ export function VoiceRoomScreen({
 
         <RulesModal visible={rulesVisible} onClose={() => setRulesVisible(false)} />
 
-        {/* Mid-game exit confirmation with coin penalty disclosure */}
+        {/* Exit Confirmation & Gold Penalty Popup (mid-game = -10c, LOBBY/RESULTS = simple confirm) */}
         <Modal
           visible={leaveConfirmVisible}
           transparent
@@ -657,14 +689,22 @@ export function VoiceRoomScreen({
               colors={['#1E54BF', '#113A92', '#0B245E']}
               style={[styles.exitCard, Shadows.hero]}
             >
-              <View style={styles.exitIconCircle}>
-                <Ionicons name="warning" size={28} color="#FDE047" />
+              <View style={[styles.exitIconCircle, !isMidGameActive && { backgroundColor: 'rgba(56,189,248,0.22)', borderColor: '#7DD3FC' }]}>
+                <Ionicons
+                  name={isMidGameActive ? 'warning' : 'exit-outline'}
+                  size={28}
+                  color={isMidGameActive ? '#FDE047' : '#BAE6FD'}
+                />
               </View>
-              <Text style={styles.exitTitle}>Leave Active Match?</Text>
+              <Text style={styles.exitTitle}>
+                {isMidGameActive ? 'Leave Active Match?' : 'Leave this room?'}
+              </Text>
               <Text style={styles.exitBody}>
-                {actualExitPenalty > 0
-                  ? `Leaving mid-game costs ${actualExitPenalty} gold coins. Your balance will drop from ${coinBalance}c to ${Math.max(0, coinBalance - actualExitPenalty)}c.`
-                  : 'Leaving mid-game normally costs gold coins. Your balance is already 0c.'}
+                {isMidGameActive
+                  ? actualExitPenalty > 0
+                    ? `Leaving mid-game deducts ${actualExitPenalty} coins (gold). Your balance will drop from ${coinBalance}c to ${exitInfo.balanceAfter}c.`
+                    : 'Leaving mid-game normally deducts 10 coins (gold). Your balance is already 0c.'
+                  : 'You can rejoin or enter another room anytime. No coins will be deducted.'}
               </Text>
               <View style={styles.exitActions}>
                 <Pressable
@@ -672,18 +712,22 @@ export function VoiceRoomScreen({
                   accessibilityRole="button"
                   style={styles.exitStayBtn}
                 >
-                  <Text style={styles.exitStayText}>Stay in Game</Text>
+                  <Text style={styles.exitStayText}>
+                    {isMidGameActive ? 'Stay in Game' : 'Stay'}
+                  </Text>
                 </Pressable>
                 <Pressable
                   onPress={() => {
                     setLeaveConfirmVisible(false);
-                    onLeaveRoom(true);
+                    onLeaveRoom(isMidGameActive);
                   }}
                   accessibilityRole="button"
                   style={styles.exitConfirmBtn}
                 >
                   <Text style={styles.exitConfirmText}>
-                    {actualExitPenalty > 0 ? `Leave (-${actualExitPenalty}c)` : 'Leave Match'}
+                    {isMidGameActive && actualExitPenalty > 0
+                      ? `Leave (-${actualExitPenalty} Coins)`
+                      : 'Leave Room'}
                   </Text>
                 </Pressable>
               </View>
@@ -701,35 +745,68 @@ export function VoiceRoomScreen({
           onClose={() => setPreviewPlayer(null)}
         />
 
-        {/* Room Quick Menu Drawer (Share, Copy, Mic, Speaker, Rules, Leave) */}
-        <Modal
+        {/* Animated Left-Edge Side Drawer (never exits directly) */}
+        <RoomSidebarDrawer
           visible={menuVisible}
-          transparent
-          animationType="fade"
-          statusBarTranslucent
-        >
-          <Pressable style={styles.exitBackdrop} onPress={() => setMenuVisible(false)}>
+          title={`Room ${room.roomCode}`}
+          subtitle={`${room.isWordlessSpy ? 'Wordless Spy' : "Who's the Spy"} • ${room.players.length}/${room.maxPlayers} players`}
+          isMicEnabled={voice.isMicEnabled}
+          isSpeakerEnabled={voice.isSpeakerEnabled}
+          leaveLabel={
+            isMidGameActive && actualExitPenalty > 0
+              ? `Leave Room (-${actualExitPenalty} Coins)`
+              : 'Leave Room'
+          }
+          onClose={() => setMenuVisible(false)}
+          onToggleMic={onToggleMic}
+          onToggleSpeaker={onToggleSpeaker}
+          onOpenRules={() => setRulesVisible(true)}
+          onShareInvite={() => {
+            void handleShareInvite();
+          }}
+          onCopyCode={() => {
+            void handleCopyCode();
+          }}
+          onOpenSubmitWords={onSubmitWordPair ? () => setSubmitWordsVisible(true) : undefined}
+          onOpenSafetyReport={() => setSafetyPickerVisible(true)}
+          onRequestLeave={handleMenuExitPress}
+        />
+
+        {onSubmitWordPair ? (
+          <SubmitWordsModal
+            visible={submitWordsVisible}
+            submissions={wordSubmissions}
+            onClose={() => setSubmitWordsVisible(false)}
+            onSubmit={onSubmitWordPair}
+          />
+        ) : null}
+
+        <Modal visible={safetyPickerVisible} transparent animationType="fade" statusBarTranslucent>
+          <Pressable style={styles.exitBackdrop} onPress={() => setSafetyPickerVisible(false)}>
             <Pressable style={[styles.menuCard, Shadows.hero]} onPress={(e) => e.stopPropagation()}>
-              <Text style={styles.menuTitle}>Room {room.roomCode}</Text>
-              <Pressable onPress={() => { void handleShareInvite(); }} style={styles.menuItem}>
-                <Ionicons name="share-social-outline" size={19} color="#BAE6FD" />
-                <Text style={styles.menuItemText}>Share Room Invite</Text>
-              </Pressable>
-              <Pressable onPress={() => { setMenuVisible(false); void handleCopyCode(); }} style={styles.menuItem}>
-                <Ionicons name="copy-outline" size={19} color="#BAE6FD" />
-                <Text style={styles.menuItemText}>Copy Room Code</Text>
-              </Pressable>
-              <Pressable onPress={() => { setMenuVisible(false); setRulesVisible(true); }} style={styles.menuItem}>
-                <Ionicons name="book-outline" size={19} color="#BAE6FD" />
-                <Text style={styles.menuItemText}>How to Play</Text>
-              </Pressable>
-              <Pressable onPress={handleMenuExitPress} style={[styles.menuItem, styles.menuItemDanger]}>
-                <Ionicons name="exit-outline" size={19} color="#FCA5A5" />
-                <Text style={[styles.menuItemText, { color: '#FECACA' }]}>
-                  {isMidGameActive && actualExitPenalty > 0
-                    ? `Leave Match (-${actualExitPenalty}c)`
-                    : 'Leave Room'}
-                </Text>
+              <Text style={styles.menuTitle}>Safety &amp; Report</Text>
+              <Text style={styles.exitBody}>Tap a player to report or block them.</Text>
+              {room.players.filter((p) => p.id !== player.id).length === 0 ? (
+                <Text style={styles.exitBody}>No other players in this room yet.</Text>
+              ) : (
+                room.players
+                  .filter((p) => p.id !== player.id)
+                  .map((p) => (
+                    <Pressable
+                      key={p.id}
+                      onPress={() => {
+                        setSafetyPickerVisible(false);
+                        setPreviewPlayer(p);
+                      }}
+                      style={styles.menuItem}
+                    >
+                      <Ionicons name="shield-outline" size={18} color="#FCA5A5" />
+                      <Text style={styles.menuItemText}>{p.displayName}</Text>
+                    </Pressable>
+                  ))
+              )}
+              <Pressable onPress={() => setSafetyPickerVisible(false)} style={styles.exitStayBtn}>
+                <Text style={styles.exitStayText}>Close</Text>
               </Pressable>
             </Pressable>
           </Pressable>
@@ -861,6 +938,20 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     gap: Spacing.sm,
   },
+  reconnectPill: {
+    marginHorizontal: Spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15,23,42,0.72)',
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(253,224,71,0.5)',
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 4,
+  },
+  reconnectText: { color: '#FEF08A', fontSize: 11.5, fontWeight: '800' },
   errorText: { flex: 1, color: Colors.dangerDark },
   errorDismiss: { color: Colors.dangerDark },
   stage: {
