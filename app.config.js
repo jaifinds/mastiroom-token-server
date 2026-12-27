@@ -1,11 +1,10 @@
 const fs = require('fs');
 const path = require('path');
-const appJson = require('./app.json');
 
 const DEFAULT_ADMOB_ANDROID_APP_ID = 'ca-app-pub-3756046847365600~3822282086';
 
 module.exports = ({ config }) => {
-  const baseExpo = appJson.expo ?? config ?? {};
+  const baseExpo = config ?? {};
   const androidAppId =
     (process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID || '').trim() || DEFAULT_ADMOB_ANDROID_APP_ID;
   const localGoogleServices = path.join(__dirname, 'google-services.json');
