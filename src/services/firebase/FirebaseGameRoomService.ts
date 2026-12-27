@@ -1,3 +1,4 @@
+import { pruneStaleLobbyPlayers } from '@/domain/matchPresence';
 import { stripDangerousKeys } from '@/security';
 import type { GameRoomService, HonorListener, RoomStateListener } from '@/services/interfaces';
 import { reportAppError } from '@/services/telemetry/errorReporter';
@@ -83,9 +84,12 @@ export class FirebaseGameRoomService implements GameRoomService {
         { field: 'phase', op: '==', value: 'LOBBY' },
       ]);
       const summaries: ActiveRoomSummary[] = [];
+      const now = Date.now();
       for (const doc of docs) {
         const data = doc.data;
-        const players = Array.isArray(data.players) ? (data.players as RoomPlayer[]) : [];
+        const rawPlayers = Array.isArray(data.players) ? (data.players as RoomPlayer[]) : [];
+        const { kept: players } = pruneStaleLobbyPlayers(rawPlayers, null, now);
+        if (players.length === 0) continue;
         const ownerId = typeof data.ownerPlayerId === 'string' ? data.ownerPlayerId : '';
         const host = players.find((p) => p.id === ownerId) ?? players[0];
         summaries.push({
@@ -162,10 +166,13 @@ export class FirebaseGameRoomService implements GameRoomService {
       ((freshDoc ?? doc.data) as unknown) as RoomPublicState,
     ) as unknown as RoomPublicState;
 
-    const alreadyIn = Array.isArray(remote.players)
-      ? remote.players.some((p) => p.id === player.id)
-      : false;
-    const players: RoomPlayer[] = Array.isArray(remote.players) ? [...remote.players] : [];
+    const rawPlayers: RoomPlayer[] = Array.isArray(remote.players) ? [...remote.players] : [];
+    const now = Date.now();
+    const players: RoomPlayer[] =
+      remote.phase === 'LOBBY'
+        ? pruneStaleLobbyPlayers(rawPlayers, player.id, now).kept
+        : rawPlayers;
+    const alreadyIn = players.some((p) => p.id === player.id);
 
     if (!alreadyIn) {
       if (remote.phase !== 'LOBBY') {
@@ -188,6 +195,7 @@ export class FirebaseGameRoomService implements GameRoomService {
         level: player.level ?? 1,
         age: player.age ?? null,
         gender: player.gender ?? null,
+        ...(player.equippedCosmetics ? { equippedCosmetics: player.equippedCosmetics } : {}),
         seatIndex: players.length,
         isHost: false,
         isReady: false,
@@ -197,6 +205,7 @@ export class FirebaseGameRoomService implements GameRoomService {
         hasVotedCategory: false,
         hasVotedPlayer: false,
         isBot: false,
+        lastSeenAt: Date.now(),
       });
     }
 
@@ -276,6 +285,49 @@ export class FirebaseGameRoomService implements GameRoomService {
     }
 
     await this.delegate.leaveRoom(roomId, playerId);
+  }
+
+  async sendHeartbeat(roomId: string, playerId: string): Promise<void> {
+    const base = this.getRoomState(roomId);
+    if (!base) return;
+    const now = Date.now();
+    const stamped = base.players.map((p) =>
+      p.id === playerId ? { ...p, lastSeenAt: now, isConnected: true } : p,
+    );
+    const nextPlayers =
+      base.phase === 'LOBBY'
+        ? pruneStaleLobbyPlayers(stamped, playerId, now).kept
+        : stamped;
+    const nextOwner =
+      nextPlayers.find((p) => p.id === base.ownerPlayerId) ?? nextPlayers[0];
+    const updated: RoomPublicState = {
+      ...base,
+      ownerPlayerId: nextOwner?.id ?? base.ownerPlayerId,
+      players: nextPlayers.map((p, idx) => ({
+        ...p,
+        seatIndex: idx,
+        isHost: nextOwner ? p.id === nextOwner.id : p.isHost,
+      })),
+    };
+    if (!this.delegate.getRoomState(roomId)) {
+      this.remoteRooms.set(roomId, updated);
+    }
+    try {
+      await this.syncRoomDoc(updated);
+    } catch (err) {
+      reportAppError('room.sendHeartbeat', err);
+    }
+  }
+
+  async fetchRoomForRejoin(roomId: string): Promise<RoomPublicState | null> {
+    try {
+      const data = await this.firestore.getDoc<Record<string, unknown>>(`rooms/${roomId}`);
+      if (!data) return null;
+      return assertNoSecretsInPublicRoom(data as unknown as RoomPublicState) as unknown as RoomPublicState;
+    } catch (err) {
+      reportAppError('room.fetchRoomForRejoin', err);
+      return null;
+    }
   }
 
   getRoomState(roomId: string): RoomPublicState | null {

@@ -38,4 +38,13 @@ export interface CoinEconomyService {
   ): Promise<EconomyResult>;
   purchaseCosmetic(itemId: string): Promise<EconomyResult>;
   equipCosmetic(itemId: string): Promise<EconomyResult>;
+  spendGoldAction?(
+    idempotencyKey: string,
+    amount: number,
+    kind: 'social_gift' | 'gallery_dp_fee' | 'rename_card' | 'booster_purchase',
+    description: string,
+    metadata?: { dpUri?: string },
+  ): Promise<EconomyResult>;
+  purchaseDoubleXpBooster?(idempotencyKey: string): Promise<EconomyResult>;
+  consumeDoubleXpBooster?(): Promise<boolean>;
 }

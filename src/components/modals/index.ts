@@ -15,3 +15,4 @@ export * from './WelcomeScreenModal';
 export * from './AdminConsoleModal';
 export * from './RoomSidebarDrawer';
 export * from './InsufficientCoinsModal';
+export * from './RejoinMatchModal';

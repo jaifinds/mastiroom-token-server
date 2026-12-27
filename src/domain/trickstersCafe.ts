@@ -9,7 +9,7 @@ import type {
 
 export const TRICKSTERS_CONSTANTS = {
   maxPlayers: 4,
-  minPlayersToStart: 2, // Allows 2–4 real friends to test; matchmaking auto-starts at 4/4
+  minPlayersToStart: 3, // Strictly min 3, max 4 real players to start a table
   cardsPerPlayer: 5,
   totalDeckSize: 20,
   minPlayCount: 1,
@@ -59,6 +59,12 @@ export const TRICKSTERS_RULES_SLIDES = [
       'The penalized player cuts one fuse on the bomb in front of them. Only 1 of the 3 fuses is real and will explode when cut — nobody knows which fuse is live. Track cut fuses in the upper corner (3/3). After a bomb explodes, that player is out. Last player left at the table wins!',
     highlights: ['3 Fuses (3/3)', '1 Live Wire', 'Last Standing Wins'],
   },
+] as const;
+
+export const TRICKSTERS_GIFTS = [
+  { id: 'egg' as const, label: 'Egg', icon: 'egg-outline' as const, costCoins: 1, accent: '#FEF3C7' },
+  { id: 'flower' as const, label: 'Rose', icon: 'flower-outline' as const, costCoins: 1, accent: '#FDA4AF' },
+  { id: 'bomb_toast' as const, label: 'Boom', icon: 'flame-outline' as const, costCoins: 100, accent: '#FDE047' },
 ] as const;
 
 export const TRICKSTERS_HATS = [

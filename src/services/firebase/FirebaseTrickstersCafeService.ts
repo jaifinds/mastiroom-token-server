@@ -1,23 +1,21 @@
 import type AsyncStorageMod from '@react-native-async-storage/async-storage';
+import { pruneStaleLobbyPlayers } from '@/domain/matchPresence';
 import {
   TRICKSTERS_CONSTANTS,
-  advanceToFusePenalty,
-  cutTrickstersFuse,
-  dealTrickstersRound,
-  playTrickstersCards,
-  resetTrickstersMatch,
-  resolveTrickstersQuestion,
 } from '@/domain/trickstersCafe';
 import { stripDangerousKeys } from '@/security';
+import type { TrickstersAuthoritativeEngine } from '@/services/interfaces/TrickstersAuthority';
 import type {
   TrickstersCafeService,
   TrickstersJoinPlayer,
 } from '@/services/interfaces/TrickstersCafeService';
+import { ClientCoordinatedTrickstersAuthority } from '@/services/tricksters/trickstersAuthority';
 import type { FirestoreDriver } from './firebaseTypes';
 import { reportAppError } from '@/services/telemetry/errorReporter';
 import type {
   TrickstersCard,
   TrickstersEngineSnapshot,
+  TrickstersGiftEvent,
   TrickstersMode,
   TrickstersPreferences,
   TrickstersRoomState,
@@ -69,11 +67,20 @@ function getStorage(): { getItem(k: string): Promise<string | null>; setItem(k: 
  */
 export class FirebaseTrickstersCafeService implements TrickstersCafeService {
   private readonly firestore: FirestoreDriver;
+  private readonly authority: TrickstersAuthoritativeEngine;
   private cachedSnapshots = new Map<string, TrickstersEngineSnapshot>();
   private memPrefs: TrickstersPreferences = { ...DEFAULT_TRICKSTERS_PREFS };
 
-  constructor(firestore: FirestoreDriver) {
+  constructor(
+    firestore: FirestoreDriver,
+    authority: TrickstersAuthoritativeEngine = new ClientCoordinatedTrickstersAuthority(),
+  ) {
     this.firestore = firestore;
+    this.authority = authority;
+  }
+
+  getAuthorityMode(): TrickstersAuthoritativeEngine['mode'] {
+    return this.authority.mode;
   }
 
   private async persistPublicAndEngine(snapshot: TrickstersEngineSnapshot): Promise<void> {
@@ -124,10 +131,12 @@ export class FirebaseTrickstersCafeService implements TrickstersCafeService {
         'tricksters_rooms',
         filters,
       );
+      const now = Date.now();
       return docs
         .map((d) => {
           const room = d.data as unknown as TrickstersRoomState;
-          const players = Array.isArray(room.players) ? room.players : [];
+          const rawPlayers = Array.isArray(room.players) ? room.players : [];
+          const { kept: players } = pruneStaleLobbyPlayers(rawPlayers, null, now);
           return {
             roomId: room.roomId || d.id,
             roomCode: room.roomCode || '',
@@ -139,7 +148,7 @@ export class FirebaseTrickstersCafeService implements TrickstersCafeService {
             phase: room.phase ?? 'MATCHMAKING',
           };
         })
-        .filter((r) => r.roomCode.length >= 4 && r.playerCount < 4)
+        .filter((r) => r.roomCode.length >= 4 && r.playerCount > 0 && r.playerCount < 4)
         .sort((a, b) => b.playerCount - a.playerCount);
     } catch (err) {
       reportAppError('tricksters.listOpenRooms', err);
@@ -187,6 +196,7 @@ export class FirebaseTrickstersCafeService implements TrickstersCafeService {
           isSpectating: false,
           fusesCut: 0,
           handCount: 0,
+          lastSeenAt: now,
         },
       ],
       maxPlayers: 4,
@@ -227,7 +237,12 @@ export class FirebaseTrickstersCafeService implements TrickstersCafeService {
       }
       const fresh = await this.firestore.getDoc<Record<string, unknown>>(`tricksters_rooms/${docs[0].id}`);
       const room = ((fresh ?? docs[0].data) as unknown) as TrickstersRoomState;
-      const players = Array.isArray(room.players) ? [...room.players] : [];
+      const rawPlayers = Array.isArray(room.players) ? [...room.players] : [];
+      const now = Date.now();
+      const players =
+        room.phase === 'MATCHMAKING'
+          ? pruneStaleLobbyPlayers(rawPlayers, player.id, now).kept
+          : rawPlayers;
       const existing = players.find((p) => p.id === player.id);
 
       if (!existing) {
@@ -246,6 +261,7 @@ export class FirebaseTrickstersCafeService implements TrickstersCafeService {
           isSpectating: false,
           fusesCut: 0,
           handCount: 0,
+          lastSeenAt: Date.now(),
         });
       }
 
@@ -283,16 +299,37 @@ export class FirebaseTrickstersCafeService implements TrickstersCafeService {
         return;
       }
       const nextOwner = remaining.find((p) => p.id === typed.ownerPlayerId) ?? remaining[0];
-      const nextRoom: TrickstersRoomState = {
+      const nextPlayers = remaining.map((p, idx) => ({
+        ...p,
+        seatIndex: idx,
+        isOwner: p.id === nextOwner.id,
+      }));
+      const isMidMatch = typed.phase !== 'MATCHMAKING' && typed.phase !== 'GAME_OVER';
+      const aliveRemaining = nextPlayers.filter((p) => !p.isEliminated && !p.isSpectating);
+
+      let nextRoom: TrickstersRoomState = {
         ...typed,
         ownerPlayerId: nextOwner.id,
-        players: remaining.map((p, idx) => ({
-          ...p,
-          seatIndex: idx,
-          isOwner: p.id === nextOwner.id,
-        })),
+        players: nextPlayers,
         updatedAt: Date.now(),
       };
+
+      if (isMidMatch && aliveRemaining.length <= 1) {
+        nextRoom = {
+          ...nextRoom,
+          phase: 'GAME_OVER',
+          winnerPlayerId: aliveRemaining[0]?.id ?? nextOwner.id,
+          activeTurnPlayerId: null,
+          turnDeadlineMs: null,
+        };
+      } else if (typed.phase === 'TURN_ACTIVE' && typed.activeTurnPlayerId === playerId) {
+        nextRoom = {
+          ...nextRoom,
+          activeTurnPlayerId: aliveRemaining[0]?.id ?? nextOwner.id,
+          turnDeadlineMs: Date.now() + TRICKSTERS_CONSTANTS.turnDurationSeconds * 1000,
+        };
+      }
+
       await this.firestore.setDoc(
         `tricksters_rooms/${roomId}`,
         stripDangerousKeys(nextRoom as unknown as Record<string, unknown>),
@@ -303,57 +340,103 @@ export class FirebaseTrickstersCafeService implements TrickstersCafeService {
     }
   }
 
+  async sendHeartbeat(roomId: string, playerId: string): Promise<void> {
+    try {
+      const raw = await this.firestore.getDoc<Record<string, unknown>>(`tricksters_rooms/${roomId}`);
+      if (!raw) return;
+      const room = raw as unknown as TrickstersRoomState;
+      const now = Date.now();
+      const stamped = (room.players ?? []).map((p) =>
+        p.id === playerId ? { ...p, lastSeenAt: now, isConnected: true } : p,
+      );
+      const nextPlayers =
+        room.phase === 'MATCHMAKING'
+          ? pruneStaleLobbyPlayers(stamped, playerId, now).kept
+          : stamped;
+      const nextOwner = nextPlayers.find((p) => p.id === room.ownerPlayerId) ?? nextPlayers[0];
+      const nextRoom: TrickstersRoomState = {
+        ...room,
+        ownerPlayerId: nextOwner?.id ?? room.ownerPlayerId,
+        players: nextPlayers.map((p, idx) => ({
+          ...p,
+          seatIndex: idx,
+          isOwner: nextOwner ? p.id === nextOwner.id : p.isOwner,
+        })),
+        updatedAt: now,
+      };
+      await this.firestore.setDoc(
+        `tricksters_rooms/${roomId}`,
+        stripDangerousKeys(nextRoom as unknown as Record<string, unknown>),
+        true,
+      );
+    } catch (err) {
+      reportAppError('tricksters.sendHeartbeat', err);
+    }
+  }
+
+  async fetchRoomForRejoin(roomId: string): Promise<TrickstersRoomState | null> {
+    try {
+      const raw = await this.firestore.getDoc<Record<string, unknown>>(`tricksters_rooms/${roomId}`);
+      return raw ? (raw as unknown as TrickstersRoomState) : null;
+    } catch (err) {
+      reportAppError('tricksters.fetchRoomForRejoin', err);
+      return null;
+    }
+  }
+
   async startRound(roomId: string, requesterId: string): Promise<TrickstersRoomState> {
     const snap = await this.loadSnapshot(roomId);
     if (snap.room.ownerPlayerId !== requesterId) {
       throw new Error('Only the table owner can start the match.');
     }
     if (snap.room.players.length < TRICKSTERS_CONSTANTS.minPlayersToStart) {
-      throw new Error(`Need at least ${TRICKSTERS_CONSTANTS.minPlayersToStart} players seated to start.`);
+      throw new Error(
+        `Need at least ${TRICKSTERS_CONSTANTS.minPlayersToStart} players (max ${TRICKSTERS_CONSTANTS.maxPlayers}) seated to start.`,
+      );
     }
-    const next = dealTrickstersRound(snap);
+    const next = await this.authority.dealRound(snap);
     await this.persistPublicAndEngine(next);
     return next.room;
   }
 
   async playCards(roomId: string, playerId: string, cardIds: string[]): Promise<TrickstersRoomState> {
     const snap = await this.loadSnapshot(roomId);
-    const next = playTrickstersCards(snap, playerId, cardIds);
+    const next = await this.authority.playCards(snap, playerId, cardIds);
     await this.persistPublicAndEngine(next);
     return next.room;
   }
 
   async questionPrevious(roomId: string, playerId: string): Promise<TrickstersRoomState> {
     const snap = await this.loadSnapshot(roomId);
-    const next = resolveTrickstersQuestion(snap, playerId, false);
+    const next = await this.authority.resolveQuestion(snap, playerId, false);
     await this.persistPublicAndEngine(next);
     return next.room;
   }
 
   async advanceToPenalty(roomId: string): Promise<TrickstersRoomState> {
     const snap = await this.loadSnapshot(roomId);
-    const next = advanceToFusePenalty(snap);
+    const next = await this.authority.advanceToPenalty(snap);
     await this.persistPublicAndEngine(next);
     return next.room;
   }
 
   async cutFuse(roomId: string, playerId: string, wireIndex: number): Promise<TrickstersRoomState> {
     const snap = await this.loadSnapshot(roomId);
-    const next = cutTrickstersFuse(snap, playerId, wireIndex);
+    const next = await this.authority.cutFuse(snap, playerId, wireIndex);
     await this.persistPublicAndEngine(next);
     return next.room;
   }
 
   async startNextRound(roomId: string): Promise<TrickstersRoomState> {
     const snap = await this.loadSnapshot(roomId);
-    const next = dealTrickstersRound(snap);
+    const next = await this.authority.dealRound(snap);
     await this.persistPublicAndEngine(next);
     return next.room;
   }
 
   async matchAgain(roomId: string): Promise<TrickstersRoomState> {
     const snap = await this.loadSnapshot(roomId);
-    const next = resetTrickstersMatch(snap);
+    const next = await this.authority.resetMatch(snap);
     await this.persistPublicAndEngine(next);
     return next.room;
   }
@@ -380,6 +463,38 @@ export class FirebaseTrickstersCafeService implements TrickstersCafeService {
         },
       ],
       updatedAt: Date.now(),
+    };
+    await this.firestore.setDoc(
+      `tricksters_rooms/${roomId}`,
+      stripDangerousKeys(nextRoom as unknown as Record<string, unknown>),
+      true,
+    );
+  }
+
+  async sendTableGift(
+    roomId: string,
+    gift: Omit<TrickstersGiftEvent, 'id' | 'timestamp'>,
+  ): Promise<void> {
+    const snap = await this.loadSnapshot(roomId);
+    const giftEvent: TrickstersGiftEvent = {
+      ...gift,
+      id: `gf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+    };
+    const nextRoom: TrickstersRoomState = {
+      ...snap.room,
+      lastGift: giftEvent,
+      bulletComments: [
+        ...(snap.room.bulletComments ?? []).slice(-19),
+        {
+          id: `bc-${giftEvent.id}`,
+          senderId: gift.senderId,
+          senderName: gift.senderName,
+          text: `sent ${gift.giftId.replace('_', ' ')} to ${gift.targetName}!`,
+          timestamp: giftEvent.timestamp,
+        },
+      ],
+      updatedAt: giftEvent.timestamp,
     };
     await this.firestore.setDoc(
       `tricksters_rooms/${roomId}`,

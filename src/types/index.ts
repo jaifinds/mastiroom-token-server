@@ -7,3 +7,5 @@ export * from './voice';
 export * from './hangout';
 export * from './ads';
 export * from './tricksters';
+export * from './hideAndSeek';
+export * from './guessDrawing';

@@ -5,6 +5,10 @@ export type TransactionKind =
   | 'early_exit_penalty'
   | 'match_reward'
   | 'cosmetic_purchase'
+  | 'social_gift'
+  | 'gallery_dp_fee'
+  | 'rename_card'
+  | 'booster_purchase'
   | 'admin_override';
 
 export interface CoinTransaction {
@@ -17,14 +21,29 @@ export interface CoinTransaction {
   createdAt: number;
 }
 
+export type CosmeticKind =
+  | 'avatar'
+  | 'animated_avatar'
+  | 'badge'
+  | 'frame'
+  | 'entry_effect'
+  | 'name_style'
+  | 'profile_banner'
+  | 'title'
+  | 'chat_bubble'
+  | 'emoji_pack'
+  | 'footstep_trail';
+export type CosmeticAnimStyle = 'pulse' | 'sparkle' | 'electric' | 'royal' | 'orbit' | 'flame';
+
 export interface CosmeticItem {
   id: string;
-  kind: 'avatar' | 'badge';
+  kind: CosmeticKind;
   name: string;
   symbol: string;
   accentColor: string;
   price: number;
   description: string;
+  animatedStyle?: CosmeticAnimStyle;
 }
 
 export interface CoinWalletState {
@@ -33,8 +52,26 @@ export interface CoinWalletState {
   dailyStreak: number;
   ownedAvatarIds: string[];
   ownedBadgeIds: string[];
+  ownedFrameIds?: string[];
+  ownedEntryEffectIds?: string[];
+  ownedNameStyleIds?: string[];
+  ownedBannerIds?: string[];
+  ownedTitleIds?: string[];
+  ownedChatBubbleIds?: string[];
+  ownedEmojiPackIds?: string[];
+  ownedTrailIds?: string[];
   equippedAvatarId: string;
   equippedBadgeId: string;
+  equippedFrameId?: string;
+  equippedEntryEffectId?: string;
+  equippedNameStyleId?: string;
+  equippedBannerId?: string;
+  equippedTitleId?: string;
+  equippedChatBubbleId?: string;
+  equippedTrailId?: string;
+  doubleXpMatchesLeft?: number;
+  customDpUnlocked?: boolean;
+  customDpUri?: string | null;
   transactions: CoinTransaction[];
 }
 
@@ -55,6 +92,8 @@ export interface EconomyResult<T = CoinWalletState> {
   errorMessage?: string;
 }
 
+import type { PublicCosmeticShowcase } from '@/domain/publicCosmetics';
+
 export interface LeaderboardEntry {
   playerId: string;
   displayName: string;
@@ -63,4 +102,5 @@ export interface LeaderboardEntry {
   rankPoints: number;
   wins: number;
   isCurrentUser?: boolean;
+  equippedCosmetics?: PublicCosmeticShowcase;
 }

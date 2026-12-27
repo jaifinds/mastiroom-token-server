@@ -185,6 +185,7 @@ export class MockGameRoomService implements GameRoomService {
       // PUBLIC: computed age & gender only (never exact DOB, email, phone, or tokens)
       age: input.host.age ?? null,
       gender: input.host.gender ?? null,
+      ...(input.host.equippedCosmetics ? { equippedCosmetics: input.host.equippedCosmetics } : {}),
       seatIndex: 0,
       isHost: true,
       isReady: false,
@@ -330,6 +331,7 @@ export class MockGameRoomService implements GameRoomService {
             level: player.level ?? 1,
             age: player.age ?? null,
             gender: player.gender ?? null,
+            ...(player.equippedCosmetics ? { equippedCosmetics: player.equippedCosmetics } : {}),
             seatIndex: existing.players.length,
             isHost: true, // Make joining user controller in offline mock room so they can start & test turns
             isReady: false,

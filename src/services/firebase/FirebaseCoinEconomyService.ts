@@ -4,6 +4,17 @@ import {
   DEFAULT_BADGE_ID,
   ECONOMY_CONFIG,
 } from '@/constants';
+import {
+  buildPublicCosmeticsFromWallet,
+  sanitizePublicCosmetics,
+} from '@/domain/publicCosmetics';
+import {
+  applyCosmeticEquip,
+  applyCosmeticUnlock,
+  buildDefaultWalletExtensions,
+  cloneWalletSafely,
+  isCosmeticOwned,
+} from '@/services/economy/cosmeticWalletHelper';
 import { stripDangerousKeys } from '@/security';
 import type { CoinEconomyService } from '@/services/interfaces';
 import { reportAppError } from '@/services/telemetry/errorReporter';
@@ -29,6 +40,7 @@ function todayKey(): string {
 export class FirebaseCoinEconomyService implements CoinEconomyService {
   private readonly firestore: FirestoreDriver;
   private uid: string | null = null;
+  private hasPublicProfile = false;
   private wallet: CoinWalletState = {
     balance: ECONOMY_CONFIG.startingBalance,
     dailyCheckInClaimedDate: null,
@@ -37,6 +49,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
     ownedBadgeIds: [DEFAULT_BADGE_ID],
     equippedAvatarId: DEFAULT_AVATAR_ID,
     equippedBadgeId: DEFAULT_BADGE_ID,
+    ...buildDefaultWalletExtensions(),
     transactions: [],
   };
   private processedKeys = new Set<string>();
@@ -48,12 +61,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
   }
 
   private cloneWallet(): CoinWalletState {
-    return {
-      ...this.wallet,
-      ownedAvatarIds: [...this.wallet.ownedAvatarIds],
-      ownedBadgeIds: [...this.wallet.ownedBadgeIds],
-      transactions: this.wallet.transactions.slice(0, 30).map((t) => ({ ...t })),
-    };
+    return cloneWalletSafely(this.wallet);
   }
 
   private emit(): void {
@@ -75,17 +83,42 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
     );
   }
 
+  /**
+   * Non-blocking mirror of strictly safe showcase IDs onto `public_profiles/{uid}`.
+   * Runs only AFTER private wallet write commits and only when `public_profiles/{uid}`
+   * already exists (respects `firestore.rules` `displayName` requirement).
+   * NEVER writes `balance`, `transactions`, `processedEconomyKeys`, or boosters.
+   */
+  private async mirrorPublicCosmetics(): Promise<void> {
+    if (!this.uid || !this.hasPublicProfile) return;
+    try {
+      const showcase = buildPublicCosmeticsFromWallet(this.wallet);
+      await this.firestore.setDoc(
+        `public_profiles/${this.uid}`,
+        stripDangerousKeys({ publicCosmetics: showcase }),
+        true,
+      );
+    } catch (err) {
+      reportAppError('economy.mirrorPublicCosmetics', err);
+    }
+  }
+
   async hydrateForUser(uid: string): Promise<void> {
     this.uid = uid;
     try {
-      const [privDoc, profileDocs] = await Promise.all([
+      const [privDoc, pubDoc, profileDocs] = await Promise.all([
         this.firestore.getDoc<Record<string, unknown>>(`users_private/${uid}`),
+        this.firestore.getDoc<Record<string, unknown>>(`public_profiles/${uid}`),
         this.firestore.queryCollection<Record<string, unknown>>('public_profiles'),
       ]);
+      this.hasPublicProfile = Boolean(pubDoc && typeof pubDoc.displayName === 'string');
 
       const storedWallet = privDoc?.wallet as Partial<CoinWalletState> | undefined;
       if (storedWallet && typeof storedWallet.balance === 'number') {
-        this.wallet = {
+        const defaults = buildDefaultWalletExtensions();
+        this.wallet = cloneWalletSafely({
+          ...defaults,
+          ...storedWallet,
           balance: Math.max(0, Math.floor(storedWallet.balance)),
           dailyCheckInClaimedDate:
             typeof storedWallet.dailyCheckInClaimedDate === 'string'
@@ -110,7 +143,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
           transactions: Array.isArray(storedWallet.transactions)
             ? storedWallet.transactions.slice(0, 30)
             : [],
-        };
+        });
       } else {
         await this.persist();
       }
@@ -128,9 +161,21 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
           rank: (typeof d.data.rank === 'string' ? d.data.rank : 'Gold') as LeaderboardEntry['rank'],
           rankPoints: typeof d.data.rankPoints === 'number' ? d.data.rankPoints : 0,
           wins: typeof d.data.wins === 'number' ? d.data.wins : 0,
+          equippedCosmetics: sanitizePublicCosmetics(d.data.publicCosmetics),
         }))
         .sort((a, b) => b.rankPoints - a.rankPoints)
         .slice(0, 50);
+
+      if (this.hasPublicProfile) {
+        const expected = buildPublicCosmeticsFromWallet(this.wallet);
+        const existing = sanitizePublicCosmetics(pubDoc?.publicCosmetics);
+        const isOutOfSync = (Object.keys(expected) as Array<keyof typeof expected>).some(
+          (k) => existing[k] !== expected[k],
+        );
+        if (isOutOfSync) {
+          void this.mirrorPublicCosmetics();
+        }
+      }
     } catch (err) {
       reportAppError('economy.hydrateForUser', err);
     }
@@ -142,6 +187,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
     kind: CoinTransaction['kind'],
     amount: number,
     description: string,
+    mutateWallet?: (wallet: CoinWalletState) => CoinWalletState,
   ): Promise<EconomyResult> {
     if (!Number.isFinite(amount) || amount === 0 || !Number.isInteger(amount)) {
       return {
@@ -180,15 +226,16 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
       createdAt: Date.now(),
     };
 
-    this.wallet = {
+    const baseWallet: CoinWalletState = {
       ...this.wallet,
       balance: nextBalance,
       transactions: [tx, ...this.wallet.transactions.slice(0, 29)],
     };
+    this.wallet = mutateWallet ? mutateWallet(baseWallet) : baseWallet;
     try {
       await this.persist();
     } catch (err) {
-      // Roll back strictly on persistence failure — zero phantom coins!
+      // Single-write atomic rollback — zero phantom coins, unlocked flags, or consumed keys!
       this.wallet = prevWallet;
       this.processedKeys.delete(idempotencyKey);
       reportAppError('economy.recordTransaction', err);
@@ -226,10 +273,12 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
     rankPoints: number;
   }): LeaderboardEntry[] {
     const map = new Map<string, LeaderboardEntry>();
+    const ownShowcase = buildPublicCosmeticsFromWallet(this.wallet);
     for (const entry of this.realLeaderboard) {
       map.set(entry.playerId, {
         ...entry,
         isCurrentUser: entry.playerId === currentPlayer.id,
+        ...(entry.playerId === currentPlayer.id ? { equippedCosmetics: ownShowcase } : {}),
       });
     }
     if (!map.has(currentPlayer.id)) {
@@ -241,6 +290,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
         rankPoints: currentPlayer.rankPoints,
         wins: 0,
         isCurrentUser: true,
+        equippedCosmetics: ownShowcase,
       });
     }
     return Array.from(map.values()).sort((a, b) => b.rankPoints - a.rankPoints);
@@ -259,38 +309,17 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
     const reward =
       ECONOMY_CONFIG.dailyCheckInReward + (nextStreak > 1 ? ECONOMY_CONFIG.dailyStreakBonus : 0);
 
-    const res = await this.recordTransaction(
+    return this.recordTransaction(
       `daily_checkin:${dateKey}`,
       'daily_checkin',
       reward,
       `Daily check-in (Day ${nextStreak})`,
+      (w) => ({
+        ...w,
+        dailyCheckInClaimedDate: dateKey,
+        dailyStreak: nextStreak,
+      }),
     );
-    if (!res.ok) return res;
-
-    const prevClaimed = this.wallet.dailyCheckInClaimedDate;
-    const prevStreak = this.wallet.dailyStreak;
-    this.wallet = {
-      ...this.wallet,
-      dailyCheckInClaimedDate: dateKey,
-      dailyStreak: nextStreak,
-    };
-    try {
-      await this.persist();
-    } catch (err) {
-      this.wallet = {
-        ...this.wallet,
-        dailyCheckInClaimedDate: prevClaimed,
-        dailyStreak: prevStreak,
-      };
-      reportAppError('economy.claimDailyCheckIn', err);
-      return {
-        ok: false,
-        errorCode: 'NETWORK_ERROR',
-        errorMessage: 'Could not save daily check-in right now. Try again.',
-      };
-    }
-    this.emit();
-    return { ok: true, data: this.cloneWallet() };
   }
 
   async creditRewardedAd(rewardCoins: number, rewardToken: string): Promise<EconomyResult> {
@@ -418,6 +447,69 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
     return { ok: true, data: this.cloneWallet() };
   }
 
+  async spendGoldAction(
+    idempotencyKey: string,
+    amount: number,
+    kind: 'social_gift' | 'gallery_dp_fee' | 'rename_card' | 'booster_purchase',
+    description: string,
+    metadata?: { dpUri?: string },
+  ): Promise<EconomyResult> {
+    if (!Number.isInteger(amount) || amount <= 0) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_AMOUNT',
+        errorMessage: 'Gold cost must be a positive whole number.',
+      };
+    }
+    const cleanDpUri =
+      metadata?.dpUri && /^(file|content|https):\/\//i.test(metadata.dpUri.trim())
+        ? metadata.dpUri.trim()
+        : undefined;
+    return this.recordTransaction(
+      idempotencyKey,
+      kind,
+      -amount,
+      description,
+      kind === 'gallery_dp_fee'
+        ? (w) => ({
+            ...w,
+            customDpUnlocked: true,
+            ...(cleanDpUri ? { customDpUri: cleanDpUri } : {}),
+          })
+        : undefined,
+    );
+  }
+
+  async purchaseDoubleXpBooster(idempotencyKey: string): Promise<EconomyResult> {
+    return this.recordTransaction(
+      idempotencyKey,
+      'booster_purchase',
+      -ECONOMY_CONFIG.doubleXpBoosterCost,
+      `2x XP Booster (${ECONOMY_CONFIG.doubleXpBoosterMatches} matches)`,
+      (w) => ({
+        ...w,
+        doubleXpMatchesLeft:
+          (w.doubleXpMatchesLeft ?? 0) + ECONOMY_CONFIG.doubleXpBoosterMatches,
+      }),
+    );
+  }
+
+  async consumeDoubleXpBooster(): Promise<boolean> {
+    const left = this.wallet.doubleXpMatchesLeft ?? 0;
+    if (left <= 0) return false;
+    const prev = this.cloneWallet();
+    this.wallet = { ...this.wallet, doubleXpMatchesLeft: left - 1 };
+    try {
+      await this.persist();
+    } catch (err) {
+      this.wallet = prev;
+      reportAppError('economy.consumeDoubleXpBooster', err);
+      return false;
+    }
+    this.emit();
+    return true;
+  }
+
   async purchaseCosmetic(itemId: string): Promise<EconomyResult> {
     const item = COSMETIC_CATALOG.find((c) => c.id === itemId);
     if (!item) {
@@ -427,9 +519,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
         errorMessage: 'Cosmetic item does not exist.',
       };
     }
-    const ownedList =
-      item.kind === 'avatar' ? this.wallet.ownedAvatarIds : this.wallet.ownedBadgeIds;
-    if (ownedList.includes(item.id)) {
+    if (isCosmeticOwned(this.wallet, item)) {
       return {
         ok: false,
         errorCode: 'ALREADY_OWNED',
@@ -437,40 +527,17 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
       };
     }
 
-    const txResult = await this.recordTransaction(
+    const res = await this.recordTransaction(
       `cosmetic:${item.id}`,
       'cosmetic_purchase',
       -item.price,
       `Unlocked ${item.name}`,
+      (w) => applyCosmeticUnlock(w, item),
     );
-    if (!txResult.ok) return txResult;
-
-    const prevWallet = this.cloneWallet();
-    this.wallet =
-      item.kind === 'avatar'
-        ? {
-            ...this.wallet,
-            ownedAvatarIds: [...this.wallet.ownedAvatarIds, item.id],
-            equippedAvatarId: item.id,
-          }
-        : {
-            ...this.wallet,
-            ownedBadgeIds: [...this.wallet.ownedBadgeIds, item.id],
-            equippedBadgeId: item.id,
-          };
-    try {
-      await this.persist();
-    } catch (err) {
-      this.wallet = prevWallet;
-      reportAppError('economy.purchaseCosmetic', err);
-      return {
-        ok: false,
-        errorCode: 'NETWORK_ERROR',
-        errorMessage: 'Could not complete cosmetic unlock right now. Try again.',
-      };
+    if (res.ok) {
+      await this.mirrorPublicCosmetics();
     }
-    this.emit();
-    return { ok: true, data: this.cloneWallet() };
+    return res;
   }
 
   async equipCosmetic(itemId: string): Promise<EconomyResult> {
@@ -482,9 +549,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
         errorMessage: 'Cosmetic item does not exist.',
       };
     }
-    const ownedList =
-      item.kind === 'avatar' ? this.wallet.ownedAvatarIds : this.wallet.ownedBadgeIds;
-    if (!ownedList.includes(item.id)) {
+    if (!isCosmeticOwned(this.wallet, item)) {
       return {
         ok: false,
         errorCode: 'NOT_OWNED',
@@ -492,11 +557,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
       };
     }
     const prevWallet = this.cloneWallet();
-    this.wallet = {
-      ...this.wallet,
-      equippedAvatarId: item.kind === 'avatar' ? item.id : this.wallet.equippedAvatarId,
-      equippedBadgeId: item.kind === 'badge' ? item.id : this.wallet.equippedBadgeId,
-    };
+    this.wallet = applyCosmeticEquip(this.wallet, item);
     try {
       await this.persist();
     } catch (err) {
@@ -509,6 +570,7 @@ export class FirebaseCoinEconomyService implements CoinEconomyService {
       };
     }
     this.emit();
+    await this.mirrorPublicCosmetics();
     return { ok: true, data: this.cloneWallet() };
   }
 }

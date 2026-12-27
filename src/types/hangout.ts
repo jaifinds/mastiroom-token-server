@@ -1,3 +1,4 @@
+import type { PublicCosmeticShowcase } from '@/domain/publicCosmetics';
 import type { RankTier } from './auth';
 
 export type HangoutTopic =
@@ -36,6 +37,7 @@ export interface HangoutParticipant {
   level: number;
   age?: number | null;
   gender?: string | null;
+  equippedCosmetics?: PublicCosmeticShowcase;
   seatIndex: number; // 0..7
   isHost: boolean;
   isMuted: boolean;
@@ -78,5 +80,6 @@ export interface CreateHangoutRoomInput {
     level: number;
     age?: number | null;
     gender?: string | null;
+    equippedCosmetics?: PublicCosmeticShowcase;
   };
 }

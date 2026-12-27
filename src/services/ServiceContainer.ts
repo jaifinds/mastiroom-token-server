@@ -5,7 +5,9 @@ import {
   FirebaseCoinEconomyService,
   FirebaseFriendsService,
   FirebaseGameRoomService,
+  FirebaseGuessDrawingService,
   FirebaseHangoutVoiceRoomService,
+  FirebaseHideAndSeekService,
   FirebaseTrickstersCafeService,
   FirebaseWordSubmissionService,
   attachSafetyFirestore,
@@ -18,7 +20,9 @@ import type {
   FriendsService,
   GameEngineService,
   GameRoomService,
+  GuessDrawingService,
   HangoutVoiceRoomService,
+  HideAndSeekService,
   VoiceRoomService,
   WordSubmissionService,
 } from '@/services/interfaces';
@@ -54,6 +58,8 @@ export interface ServiceContainer {
   ads: AdvertisingService;
   submissions: WordSubmissionService;
   tricksters: TrickstersCafeService | null;
+  hideAndSeek: HideAndSeekService | null;
+  guessDrawing: GuessDrawingService | null;
 }
 
 /**
@@ -135,8 +141,29 @@ export function createServiceContainer(
     !useMock && drivers.firebase
       ? new FirebaseTrickstersCafeService(drivers.firebase.firestore)
       : null;
+  const hideAndSeek: HideAndSeekService | null =
+    !useMock && drivers.firebase
+      ? new FirebaseHideAndSeekService(drivers.firebase.firestore)
+      : null;
+  const guessDrawing: GuessDrawingService | null =
+    !useMock && drivers.firebase
+      ? new FirebaseGuessDrawingService(drivers.firebase.firestore)
+      : null;
 
-  return { auth, friends, room, hangout, engine, voice, economy, ads, submissions, tricksters };
+  return {
+    auth,
+    friends,
+    room,
+    hangout,
+    engine,
+    voice,
+    economy,
+    ads,
+    submissions,
+    tricksters,
+    hideAndSeek,
+    guessDrawing,
+  };
 }
 
 export const services: ServiceContainer = createServiceContainer();
@@ -156,4 +183,6 @@ export function registerProductionDrivers(drivers: ProductionNativeDrivers): voi
   services.ads = next.ads;
   services.submissions = next.submissions;
   services.tricksters = next.tricksters;
+  services.hideAndSeek = next.hideAndSeek;
+  services.guessDrawing = next.guessDrawing;
 }

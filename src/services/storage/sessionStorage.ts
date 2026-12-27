@@ -1,7 +1,9 @@
 import type AsyncStorageMod from '@react-native-async-storage/async-storage';
+import type { ActiveMatchSession } from '@/domain/matchPresence';
 import type { PlayerProfile } from '@/types';
 
 const SESSION_KEY = '@mastiroom:auth_session_v1';
+const ACTIVE_MATCH_KEY = '@jokoo:active_match_v1';
 // Separate per-install key (never cleared on signOut or account switch)
 const INSTALL_WELCOME_KEY = '@mastiroom:install_welcome_seen_v1';
 
@@ -12,6 +14,7 @@ interface StorageLike {
 }
 
 let inMemoryFallback: string | null = null;
+let inMemoryActiveMatch: string | null = null;
 let inMemoryInstallWelcomeSeen = false;
 
 function getAsyncStorage(): StorageLike | null {
@@ -149,5 +152,55 @@ export async function loadDailyTasksState(dateKey: string): Promise<PersistedDai
 /** Test-only helper to reset the per-install welcome flag in Jest. */
 export function resetInstallWelcomeForTests(): void {
   inMemoryInstallWelcomeSeen = false;
+  inMemoryActiveMatch = null;
   dailyMemoryFallback.clear();
+}
+
+export async function saveActiveMatchSession(session: ActiveMatchSession): Promise<void> {
+  const payload = JSON.stringify(session);
+  inMemoryActiveMatch = payload;
+  const storage = getAsyncStorage();
+  if (!storage) return;
+  try {
+    await storage.setItem(ACTIVE_MATCH_KEY, payload);
+  } catch {
+    // Keep in-memory fallback
+  }
+}
+
+export async function loadActiveMatchSession(): Promise<ActiveMatchSession | null> {
+  const storage = getAsyncStorage();
+  try {
+    const raw = storage ? await storage.getItem(ACTIVE_MATCH_KEY) : inMemoryActiveMatch;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveMatchSession>;
+    if (
+      !parsed ||
+      (parsed.game !== 'spy' &&
+        parsed.game !== 'tricksters' &&
+        parsed.game !== 'hide_and_seek' &&
+        parsed.game !== 'guess_drawing') ||
+      typeof parsed.roomId !== 'string' ||
+      typeof parsed.roomCode !== 'string' ||
+      typeof parsed.playerId !== 'string' ||
+      typeof parsed.phase !== 'string' ||
+      typeof parsed.savedAt !== 'number'
+    ) {
+      return null;
+    }
+    return parsed as ActiveMatchSession;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearActiveMatchSession(): Promise<void> {
+  inMemoryActiveMatch = null;
+  const storage = getAsyncStorage();
+  if (!storage) return;
+  try {
+    await storage.removeItem(ACTIVE_MATCH_KEY);
+  } catch {
+    // Ignore storage clear errors
+  }
 }

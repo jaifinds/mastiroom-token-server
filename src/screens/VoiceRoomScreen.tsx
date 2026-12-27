@@ -35,8 +35,16 @@ import {
   SubmitWordsModal,
   WordRevealOverlay,
 } from '@/components/modals';
-import { BannerAdSlot } from '@/components/ui';
+import { BannerAdSlot, TurnReactionOverlay } from '@/components/ui';
 import { ECONOMY_CONFIG } from '@/constants';
+import { resolveUnlockedEmojis } from '@/domain/cosmeticStyles';
+import {
+  TURN_REACTION_COSTS,
+  TURN_REACTION_TTL_MS,
+  createTurnReactionEvent,
+  type TurnReactionEvent,
+  type TurnReactionKind,
+} from '@/domain/turnReactions';
 import { computeExitPenalty, isActiveMidGamePhase } from '@/domain/voiceRecovery';
 import { useCountdown, useKeyboardHeight, type LevelUpFeedback } from '@/hooks';
 import { INPUT_LIMITS } from '@/security';
@@ -54,18 +62,19 @@ import type {
   VoiceRoomState,
 } from '@/types';
 
-/** 12 playful Quick Emoji Reactions */
-const QUICK_EMOJIS = [
-  '😂', '🤔', '🔥', '👏', '😱', '🎯',
-  '🕵️', '👀', '😎', '🤯', '💯', '🙌',
-] as const;
-
 interface VoiceRoomScreenProps {
   player: PlayerProfile;
   room: RoomPublicState;
   privateState: PrivatePlayerState | null;
   voice: VoiceRoomState;
   coinBalance: number;
+  equippedFrameId?: string;
+  entryEffectId?: string;
+  chatBubbleId?: string;
+  emojiPackIds?: string[];
+  nameStyleId?: string;
+  bannerId?: string;
+  titleId?: string;
   honorToast: HonorAnnouncement | null;
   friends: FriendEntry[];
   suggestedFriends: FriendEntry[];
@@ -122,6 +131,13 @@ export function VoiceRoomScreen({
   privateState,
   voice,
   coinBalance,
+  equippedFrameId,
+  entryEffectId,
+  chatBubbleId,
+  emojiPackIds,
+  nameStyleId,
+  bannerId,
+  titleId,
   honorToast,
   friends,
   suggestedFriends,
@@ -169,6 +185,47 @@ export function VoiceRoomScreen({
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
   const [floatingEmoji, setFloatingEmoji] = useState<string | null>(null);
+  const [activeTurnReaction, setActiveTurnReaction] = useState<TurnReactionEvent | null>(null);
+  const [reactionToastError, setReactionToastError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeTurnReaction) return;
+    const waitMs = Math.max(0, activeTurnReaction.expiresAtMs - Date.now());
+    const t = setTimeout(() => setActiveTurnReaction(null), waitMs + 20);
+    return () => clearTimeout(t);
+  }, [activeTurnReaction]);
+
+  const handleSendTurnReaction = async (kind: TurnReactionKind, target: RoomPlayer) => {
+    const cost = TURN_REACTION_COSTS[kind];
+    if (coinBalance < cost) {
+      setReactionToastError(`Need ${cost} Gold to send ${kind}. Watch a rewarded ad!`);
+      setTimeout(() => setReactionToastError(null), 2400);
+      return;
+    }
+    if (!services.economy.spendGoldAction) {
+      setReactionToastError('Gold action service unavailable.');
+      setTimeout(() => setReactionToastError(null), 2400);
+      return;
+    }
+    const debit = await services.economy.spendGoldAction(
+      `spy_rx:${room.roomId}:${kind}:${target.id}:${Date.now()}`,
+      cost,
+      'social_gift',
+      `${kind === 'egg' ? 'Egg' : 'Rose'} on ${target.displayName} (-${cost} Gold)`,
+    );
+    if (!debit.ok) {
+      setReactionToastError(debit.errorMessage ?? 'Could not spend Gold right now.');
+      setTimeout(() => setReactionToastError(null), 2400);
+      return;
+    }
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const ev = createTurnReactionEvent(
+      kind,
+      { id: player.id, displayName: player.displayName },
+      { id: target.id, displayName: target.displayName },
+    );
+    setActiveTurnReaction({ ...ev, expiresAtMs: Date.now() + TURN_REACTION_TTL_MS });
+  };
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const emojiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -298,18 +355,26 @@ export function VoiceRoomScreen({
       room.phase === 'DISCUSSION' &&
       (room.turnState?.completedTurnPlayerIds.includes(seatPlayer.id) ?? false);
 
+    const seatCosmetics = seatPlayer.equippedCosmetics;
+    const isSelf = seatPlayer.id === player.id;
     return (
       <PlayerSlot
         key={seatPlayer.id}
         player={seatPlayer}
-        isLocal={seatPlayer.id === player.id}
+        isLocal={isSelf}
         phase={room.phase}
         columnSide={side}
         isVoteTarget={selectedVoteTargetId === seatPlayer.id}
-        canSelectToVote={canVoteOthers && seatPlayer.id !== player.id}
+        canSelectToVote={canVoteOthers && !isSelf}
         isCurrentTurnSpeaker={isCurrentTurnSpeaker}
         hasFinishedTurn={hasFinishedTurn}
-        floatingEmoji={seatPlayer.id === player.id ? floatingEmoji : null}
+        floatingEmoji={isSelf ? floatingEmoji : null}
+        frameId={isSelf ? equippedFrameId : seatCosmetics?.equippedFrameId}
+        nameStyleId={isSelf ? nameStyleId : seatCosmetics?.equippedNameStyleId}
+        titleId={isSelf ? titleId : seatCosmetics?.equippedTitleId}
+        reactionBadge={
+          activeTurnReaction?.targetId === seatPlayer.id ? activeTurnReaction.kind : null
+        }
         onPress={() => {
           void Haptics.selectionAsync();
           onSelectVoteTarget(seatPlayer.id);
@@ -352,7 +417,11 @@ export function VoiceRoomScreen({
           ]}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <HonorEntryToast announcement={honorToast} />
+          <HonorEntryToast
+            announcement={honorToast}
+            entryEffectId={honorToast?.entryEffectId ?? entryEffectId}
+          />
+          <TurnReactionOverlay activeEvent={activeTurnReaction} />
 
           {/* Top Bar: Menu | Hanging Screwed Plaque | Help & Players */}
           <View style={styles.topHeader}>
@@ -500,18 +569,83 @@ export function VoiceRoomScreen({
                   </Pressable>
                 </View>
               ) : room.phase === 'DISCUSSION' && room.turnState ? (
-                <TurnBanner
-                  turnState={room.turnState}
-                  players={room.players}
-                  localPlayerId={player.id}
-                  secondsLeft={secondsLeft}
-                  voiceAudioLevel={voice.audioLevel ?? 0}
-                  isBusy={isTransitioning}
-                  onDoneSpeaking={() => {
-                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                    onDoneSpeakingNextTurn();
-                  }}
-                />
+                <View style={{ alignItems: 'center', gap: 6 }}>
+                  <TurnBanner
+                    turnState={room.turnState}
+                    players={room.players}
+                    localPlayerId={player.id}
+                    secondsLeft={secondsLeft}
+                    voiceAudioLevel={voice.audioLevel ?? 0}
+                    isBusy={isTransitioning}
+                    onDoneSpeaking={() => {
+                      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                      onDoneSpeakingNextTurn();
+                    }}
+                  />
+                  {(() => {
+                    const activeTarget =
+                      room.players.find(
+                        (p) =>
+                          p.id === room.turnState?.activeSpeakerPlayerId && p.id !== player.id,
+                      ) ?? room.players.find((p) => p.id !== player.id);
+                    if (!activeTarget) return null;
+                    return (
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <Pressable
+                          onPress={() => {
+                            void handleSendTurnReaction('egg', activeTarget);
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            backgroundColor: 'rgba(120,53,15,0.72)',
+                            borderWidth: 1,
+                            borderColor: '#FDE047',
+                            borderRadius: 999,
+                            paddingHorizontal: 10,
+                            paddingVertical: 4,
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Throw egg on ${activeTarget.displayName} for 1 Gold`}
+                        >
+                          <Text style={{ fontSize: 13 }}>🥚</Text>
+                          <Text style={{ color: '#FEF08A', fontSize: 11, fontWeight: '900' }}>
+                            Egg • 1
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            void handleSendTurnReaction('rose', activeTarget);
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            backgroundColor: 'rgba(136,19,55,0.72)',
+                            borderWidth: 1,
+                            borderColor: '#FDA4AF',
+                            borderRadius: 999,
+                            paddingHorizontal: 10,
+                            paddingVertical: 4,
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Send rose to ${activeTarget.displayName} for 1 Gold`}
+                        >
+                          <Text style={{ fontSize: 13 }}>🌹</Text>
+                          <Text style={{ color: '#FFE4E6', fontSize: 11, fontWeight: '900' }}>
+                            Rose • 1
+                          </Text>
+                        </Pressable>
+                      </View>
+                    );
+                  })()}
+                  {reactionToastError ? (
+                    <Text style={{ color: '#FECACA', fontSize: 11, fontWeight: '800' }}>
+                      {reactionToastError}
+                    </Text>
+                  ) : null}
+                </View>
               ) : room.phase === 'PLAYER_VOTE' ? (
                 <View style={styles.centerActions}>
                   <Text style={styles.voteHint}>Tap a suspect to vote</Text>
@@ -548,12 +682,19 @@ export function VoiceRoomScreen({
           </View>
 
           {/* Always-visible, readable, scrollable translucent chat log */}
-          <EventLog entries={room.eventLog} />
+          <EventLog
+            entries={room.eventLog}
+            players={room.players}
+            localPlayerId={player.id}
+            chatBubbleId={chatBubbleId}
+            nameStyleId={nameStyleId}
+            titleId={titleId}
+          />
 
-          {/* 12 Quick Emoji Reactions Bar */}
+          {/* Unlocked Quick Emoji Reactions Bar (expands with Gold Emoji Packs!) */}
           {emojiPickerOpen ? (
             <View style={styles.emojiBar}>
-              {QUICK_EMOJIS.map((em) => (
+              {resolveUnlockedEmojis(emojiPackIds).map((em) => (
                 <Pressable key={em} onPress={() => triggerEmoji(em)} style={styles.emojiBtn}>
                   <Text style={styles.emojiText}>{em}</Text>
                 </Pressable>
@@ -742,6 +883,26 @@ export function VoiceRoomScreen({
           reportContext="game_room"
           roomCode={room.roomCode}
           localXp={previewPlayer?.id === player.id ? player.xp : undefined}
+          bannerId={
+            previewPlayer?.id === player.id
+              ? bannerId
+              : previewPlayer?.equippedCosmetics?.equippedBannerId
+          }
+          frameId={
+            previewPlayer?.id === player.id
+              ? equippedFrameId
+              : previewPlayer?.equippedCosmetics?.equippedFrameId
+          }
+          nameStyleId={
+            previewPlayer?.id === player.id
+              ? nameStyleId
+              : previewPlayer?.equippedCosmetics?.equippedNameStyleId
+          }
+          titleId={
+            previewPlayer?.id === player.id
+              ? titleId
+              : previewPlayer?.equippedCosmetics?.equippedTitleId
+          }
           onClose={() => setPreviewPlayer(null)}
         />
 

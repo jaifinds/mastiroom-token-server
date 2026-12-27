@@ -1,12 +1,23 @@
 import React, { useEffect, useRef } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import {
+  resolveChatBubbleStyle,
+  resolveNameStyleColor,
+  resolveTitleTag,
+} from '@/domain/cosmeticStyles';
+import { sanitizePublicCosmetics } from '@/domain/publicCosmetics';
 import { isUserBlocked } from '@/services/firebase';
 import { Radii, Spacing } from '@/theme';
-import type { EventLogEntry } from '@/types';
+import type { EventLogEntry, RoomPlayer } from '@/types';
 
 interface EventLogProps {
   entries: EventLogEntry[];
+  players?: RoomPlayer[];
+  localPlayerId?: string;
+  chatBubbleId?: string;
+  nameStyleId?: string;
+  titleId?: string;
 }
 
 function getKindMeta(kind: EventLogEntry['kind']): {
@@ -36,8 +47,20 @@ function getKindMeta(kind: EventLogEntry['kind']): {
 /**
  * Always-visible, readable, scrollable dark translucent chat log matching UI reference 3.
  */
-export function EventLog({ entries }: EventLogProps) {
+export function EventLog({
+  entries,
+  players = [],
+  localPlayerId,
+  chatBubbleId,
+  nameStyleId,
+  titleId,
+}: EventLogProps) {
   const scrollRef = useRef<ScrollView>(null);
+  const localBubble = resolveChatBubbleStyle(chatBubbleId);
+  const localNameColor = nameStyleId ? resolveNameStyleColor(nameStyleId) : null;
+  const localTitle = resolveTitleTag(titleId);
+  const playerMap = new Map<string, RoomPlayer>();
+  for (const p of players) playerMap.set(p.id, p);
 
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });
@@ -61,11 +84,70 @@ export function EventLog({ entries }: EventLogProps) {
         ) : (
           visibleEntries.map((entry) => {
             const meta = getKindMeta(entry.kind);
+            const isLocalChat =
+              entry.kind === 'chat' && Boolean(localPlayerId && entry.senderId === localPlayerId);
+            const sender = entry.kind === 'chat' && entry.senderId ? playerMap.get(entry.senderId) : undefined;
+            const senderCosmetics = sanitizePublicCosmetics(sender?.equippedCosmetics);
+            const bubbleStyle =
+              entry.kind === 'chat'
+                ? isLocalChat
+                  ? localBubble ?? resolveChatBubbleStyle(senderCosmetics.equippedChatBubbleId)
+                  : resolveChatBubbleStyle(senderCosmetics.equippedChatBubbleId)
+                : null;
+            const senderNameColor =
+              entry.kind === 'chat'
+                ? isLocalChat
+                  ? localNameColor ??
+                    (senderCosmetics.equippedNameStyleId
+                      ? resolveNameStyleColor(senderCosmetics.equippedNameStyleId)
+                      : null)
+                  : senderCosmetics.equippedNameStyleId
+                    ? resolveNameStyleColor(senderCosmetics.equippedNameStyleId)
+                    : null
+                : null;
+            const senderTitle =
+              entry.kind === 'chat'
+                ? isLocalChat
+                  ? localTitle ?? resolveTitleTag(senderCosmetics.equippedTitleId)
+                  : resolveTitleTag(senderCosmetics.equippedTitleId)
+                : null;
+            const useCustomBubble = Boolean(bubbleStyle);
             return (
-              <View key={entry.id} style={styles.line}>
+              <View
+                key={entry.id}
+                style={[
+                  styles.line,
+                  useCustomBubble && {
+                    backgroundColor: bubbleStyle!.bg,
+                    borderWidth: 1,
+                    borderColor: bubbleStyle!.border,
+                    borderRadius: 10,
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                  },
+                ]}
+              >
                 <Ionicons name={meta.icon} size={13} color={meta.iconColor} style={styles.icon} />
-                <Text style={styles.message}>
-                  <Text style={[styles.tag, { color: meta.labelColor }]}>{meta.label}: </Text>
+                <Text
+                  style={[
+                    styles.message,
+                    useCustomBubble && { color: bubbleStyle!.textColor },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tag,
+                      {
+                        color:
+                          senderNameColor && senderNameColor !== '#FFFFFF'
+                            ? senderNameColor
+                            : meta.labelColor,
+                      },
+                    ]}
+                  >
+                    {senderTitle ? `[${senderTitle.text}] ` : ''}
+                    {meta.label}:{' '}
+                  </Text>
                   {entry.message}
                 </Text>
               </View>

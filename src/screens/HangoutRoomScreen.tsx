@@ -17,6 +17,12 @@ import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { AvatarBadge, BannerAdSlot } from '@/components/ui';
 import { PlayerPreviewModal, RoomSidebarDrawer } from '@/components/modals';
+import {
+  resolveChatBubbleStyle,
+  resolveNameStyleColor,
+  resolveTitleTag,
+} from '@/domain/cosmeticStyles';
+import { sanitizePublicCosmetics } from '@/domain/publicCosmetics';
 import { useKeyboardHeight } from '@/hooks';
 import { INPUT_LIMITS } from '@/security';
 import { isUserBlocked } from '@/services/firebase';
@@ -56,6 +62,7 @@ function toPreviewPlayer(p: HangoutParticipant): RoomPlayer {
     level: p.level,
     age: p.age ?? null,
     gender: p.gender ?? null,
+    equippedCosmetics: sanitizePublicCosmetics(p.equippedCosmetics),
     seatIndex: p.seatIndex,
     isHost: p.isHost,
     isReady: false,
@@ -218,6 +225,11 @@ export function HangoutRoomScreen({
                   );
                 }
                 const speaking = seat.isSpeaking && !seat.isMuted;
+                const seatCos = sanitizePublicCosmetics(seat.equippedCosmetics);
+                const seatNameColor = seatCos.equippedNameStyleId
+                  ? resolveNameStyleColor(seatCos.equippedNameStyleId)
+                  : '#FFFFFF';
+                const seatTitle = resolveTitleTag(seatCos.equippedTitleId);
                 return (
                   <Pressable
                     key={seat.id}
@@ -231,9 +243,10 @@ export function HangoutRoomScreen({
                   >
                     <View style={[styles.avatarRing, speaking && styles.avatarSpeaking]}>
                       <AvatarBadge
-                        avatarId={seat.avatarId}
+                        avatarId={seatCos.equippedAvatarStyleId ?? seat.avatarId}
                         dpUri={seat.dpUri}
                         badgeId={seat.badgeId}
+                        frameId={seatCos.equippedFrameId}
                         size={54}
                         showBadge={false}
                         ringColor={speaking ? '#7DD3FC' : 'rgba(255,255,255,0.85)'}
@@ -251,11 +264,28 @@ export function HangoutRoomScreen({
                         </View>
                       ) : null}
                     </View>
-                    <Text style={styles.seatName} numberOfLines={1}>
+                    <Text
+                      style={[styles.seatName, { color: seatNameColor }]}
+                      numberOfLines={1}
+                    >
                       {seat.isHost ? '👑 ' : ''}
                       {seat.displayName}
                       {seat.id === player.id ? ' (You)' : ''}
                     </Text>
+                    {seatTitle ? (
+                      <View
+                        style={{
+                          backgroundColor: seatTitle.bg,
+                          borderRadius: 5,
+                          paddingHorizontal: 4,
+                          paddingVertical: 1,
+                        }}
+                      >
+                        <Text style={{ color: seatTitle.fg, fontSize: 7.5, fontWeight: '900' }}>
+                          {seatTitle.text}
+                        </Text>
+                      </View>
+                    ) : null}
                   </Pressable>
                 );
               })}
@@ -276,12 +306,50 @@ export function HangoutRoomScreen({
               ) : (
                 room.messages
                   .filter((m) => !isUserBlocked(m.senderId))
-                  .map((m) => (
-                    <Text key={m.id} style={styles.chatLine}>
-                      <Text style={styles.chatSender}>{m.senderName}: </Text>
-                      {m.text}
-                    </Text>
-                  ))
+                  .map((m) => {
+                    const sender = room.participants.find((p) => p.id === m.senderId);
+                    const senderCos = sanitizePublicCosmetics(sender?.equippedCosmetics);
+                    const bubble = resolveChatBubbleStyle(senderCos.equippedChatBubbleId);
+                    const nameClr = senderCos.equippedNameStyleId
+                      ? resolveNameStyleColor(senderCos.equippedNameStyleId)
+                      : null;
+                    const title = resolveTitleTag(senderCos.equippedTitleId);
+                    return (
+                      <View
+                        key={m.id}
+                        style={
+                          bubble
+                            ? {
+                                backgroundColor: bubble.bg,
+                                borderWidth: 1,
+                                borderColor: bubble.border,
+                                borderRadius: 9,
+                                paddingHorizontal: 7,
+                                paddingVertical: 2,
+                              }
+                            : undefined
+                        }
+                      >
+                        <Text
+                          style={[
+                            styles.chatLine,
+                            bubble ? { color: bubble.textColor } : undefined,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.chatSender,
+                              nameClr && nameClr !== '#FFFFFF' ? { color: nameClr } : undefined,
+                            ]}
+                          >
+                            {title ? `[${title.text}] ` : ''}
+                            {m.senderName}:{' '}
+                          </Text>
+                          {m.text}
+                        </Text>
+                      </View>
+                    );
+                  })
               )}
             </ScrollView>
           </View>
@@ -382,6 +450,10 @@ export function HangoutRoomScreen({
           reportContext="hangout_room"
           roomCode={room.roomId}
           localXp={previewUser?.id === player.id ? player.xp : undefined}
+          bannerId={previewUser?.equippedCosmetics?.equippedBannerId}
+          frameId={previewUser?.equippedCosmetics?.equippedFrameId}
+          nameStyleId={previewUser?.equippedCosmetics?.equippedNameStyleId}
+          titleId={previewUser?.equippedCosmetics?.equippedTitleId}
           onClose={() => setPreviewUser(null)}
         />
 

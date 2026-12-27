@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { computeAgeFromDob } from '@/domain';
+import { buildPublicCosmeticsFromWallet, computeAgeFromDob } from '@/domain';
 import { shouldReconnectVoiceOnResume } from '@/domain/voiceRecovery';
 import { services } from '@/services/ServiceContainer';
 import type {
@@ -26,8 +26,10 @@ export function useHangoutRooms(
   const mountedRef = useRef(true);
   const activeRoomIdRef = useRef<string | null>(null);
   const activeRoomRef = useRef<HangoutVoiceRoom | null>(null);
+  const voiceReconnectInFlightRef = useRef(false);
   const appStateRef = useRef(AppState.currentState);
   const unsubRoomRef = useRef<(() => void) | null>(null);
+  const playerId = player?.id ?? null;
 
   useEffect(() => {
     activeRoomRef.current = activeRoom;
@@ -46,6 +48,7 @@ export function useHangoutRooms(
       level: player.level,
       age: computeAgeFromDob(player.dob),
       gender: player.gender === 'custom' ? player.customGender : player.gender,
+      equippedCosmetics: buildPublicCosmeticsFromWallet(services.economy.getWallet()),
     };
   }, [equippedAvatarId, equippedBadgeId, player]);
 
@@ -75,18 +78,21 @@ export function useHangoutRooms(
         prev !== 'active' &&
         nextState === 'active' &&
         activeRoomRef.current &&
-        player &&
+        playerId &&
+        !voiceReconnectInFlightRef.current &&
         shouldReconnectVoiceOnResume(services.voice.getState().connectionState, true)
       ) {
         const currentRoom = activeRoomRef.current;
+        voiceReconnectInFlightRef.current = true;
         setIsVoiceReconnecting(true);
         void services.voice
           .connect(
             currentRoom.roomId,
-            player.id,
+            playerId,
             currentRoom.participants.map((p) => p.id),
           )
           .finally(() => {
+            voiceReconnectInFlightRef.current = false;
             if (mountedRef.current) setIsVoiceReconnecting(false);
           });
       }
@@ -98,7 +104,7 @@ export function useHangoutRooms(
       appSub.remove();
       unsubRoomRef.current?.();
     };
-  }, [player]);
+  }, [playerId]);
 
   const attachRoom = useCallback(
     async (room: HangoutVoiceRoom, localPlayerId: string) => {

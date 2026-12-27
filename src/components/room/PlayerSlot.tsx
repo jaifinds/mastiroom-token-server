@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AvatarBadge } from '@/components/ui';
+import { resolveNameStyleColor, resolveTitleTag } from '@/domain/cosmeticStyles';
 import { Colors, Radii, Typography } from '@/theme';
 import type { GamePhase, RoomPlayer } from '@/types';
 
@@ -15,6 +16,10 @@ interface PlayerSlotProps {
   isCurrentTurnSpeaker?: boolean;
   hasFinishedTurn?: boolean;
   floatingEmoji?: string | null;
+  frameId?: string;
+  nameStyleId?: string;
+  titleId?: string;
+  reactionBadge?: 'egg' | 'rose' | null;
   onPress: () => void;
   /** Opens the compact public-profile preview modal on DP tap */
   onAvatarPress: () => void;
@@ -37,12 +42,18 @@ export function PlayerSlot({
   isCurrentTurnSpeaker = false,
   hasFinishedTurn = false,
   floatingEmoji = null,
+  frameId,
+  nameStyleId,
+  titleId,
+  reactionBadge = null,
   onPress,
   onAvatarPress,
 }: PlayerSlotProps) {
   const pulse = useRef(new Animated.Value(1)).current;
   const isHighlightedSpeaking = isCurrentTurnSpeaker || (player.isSpeaking && !player.isMuted);
   const seatBg = columnSide === 'right' ? '#F59E0B' : '#3B82F6';
+  const styledNameColor = nameStyleId ? resolveNameStyleColor(nameStyleId) : '#FFFFFF';
+  const titleTag = resolveTitleTag(titleId);
 
   useEffect(() => {
     if (!isHighlightedSpeaking) {
@@ -129,6 +140,8 @@ export function PlayerSlot({
           avatarId={player.avatarId}
           dpUri={player.dpUri}
           badgeId={player.badgeId}
+          frameId={frameId}
+          reactionBadge={reactionBadge}
           size={52}
           showBadge={false}
           ringColor={
@@ -171,12 +184,15 @@ export function PlayerSlot({
         ) : null}
       </Pressable>
 
-      {/* Clean crisp white name directly on blue background */}
+      {/* Clean crisp name (+ optional prestige title & color) directly on blue background */}
       <View style={styles.nameRow}>
         {player.isHost ? (
           <Ionicons name="ribbon" size={10} color="#FDE68A" />
         ) : null}
-        <Text style={styles.nameText} numberOfLines={1}>
+        <Text
+          style={[styles.nameText, { color: styledNameColor }]}
+          numberOfLines={1}
+        >
           {player.displayName}
           {isLocal ? ' (You)' : ''}
         </Text>
@@ -195,6 +211,12 @@ export function PlayerSlot({
           </Pressable>
         ) : null}
       </View>
+
+      {titleTag ? (
+        <View style={[styles.titleTag, { backgroundColor: titleTag.bg }]}>
+          <Text style={[styles.titleTagText, { color: titleTag.fg }]}>{titleTag.text}</Text>
+        </View>
+      ) : null}
 
       {!player.isConnected ? (
         <Text style={[Typography.micro, styles.offlineText]}>OFFLINE</Text>
@@ -406,5 +428,16 @@ const styles = StyleSheet.create({
   offlineText: {
     color: '#FCA5A5',
     fontSize: 8.5,
+  },
+  titleTag: {
+    marginTop: 1,
+    borderRadius: 5,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  titleTagText: {
+    fontSize: 8,
+    fontWeight: '900',
+    letterSpacing: 0.4,
   },
 });

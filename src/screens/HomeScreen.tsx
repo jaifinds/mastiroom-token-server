@@ -14,7 +14,11 @@ import {
   RankingModal,
   SubmitWordsModal,
 } from '@/components/modals';
-import { HOME_MAIN_GAMES } from '@/constants';
+import {
+  GUESS_DRAWING_HUB_ENTRY,
+  HIDE_AND_SEEK_HUB_ENTRY,
+  HOME_MAIN_GAMES,
+} from '@/constants';
 import { services } from '@/services/ServiceContainer';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
 import type {
@@ -38,6 +42,7 @@ import TRICKSTERS_LOUNGE_BG from '../../assets/images/tricksters_lounge_bg.jpg';
 import TC_CARD_SUN from '../../assets/images/tc_card_sun.jpg';
 import TC_CARD_MOON from '../../assets/images/tc_card_moon.jpg';
 import TC_CARD_STAR from '../../assets/images/tc_card_star.jpg';
+import HS_HUB_BANNER from '../../assets/images/hs_hub_banner.jpg';
 
 interface HomeScreenProps {
   player: PlayerProfile;
@@ -80,6 +85,8 @@ interface HomeScreenProps {
   onClearRoomError: () => void;
   onRefreshActiveRooms: () => void;
   onOpenTrickstersCafe: () => void;
+  onOpenHideAndSeek?: () => void;
+  onOpenGuessDrawing?: () => void;
   onOpenModeSelect: () => void;
   onOpenVoiceRoomsHub: () => void;
   onQuickPlay: (isWordlessSpy?: boolean) => void;
@@ -152,6 +159,8 @@ export function HomeScreen({
   onClearRoomError,
   onRefreshActiveRooms,
   onOpenTrickstersCafe,
+  onOpenHideAndSeek,
+  onOpenGuessDrawing,
   onOpenModeSelect,
   onOpenVoiceRoomsHub,
   onQuickPlay: _onQuickPlay,
@@ -231,6 +240,7 @@ export function HomeScreen({
                   avatarId={wallet.equippedAvatarId}
                   dpUri={player.dpUri}
                   badgeId={wallet.equippedBadgeId}
+                  frameId={wallet.equippedFrameId}
                   size={44}
                   level={player.level}
                 />
@@ -266,14 +276,6 @@ export function HomeScreen({
                     color={isDailyClaimed ? '#0284C7' : '#D97706'}
                   />
                   {!isDailyClaimed ? <View style={styles.eventDot} /> : null}
-                </Pressable>
-                <Pressable
-                  onPress={() => setSubmitWordsVisible(true)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Contribute words"
-                  style={[styles.topCircleBtn, Shadows.card]}
-                >
-                  <Ionicons name="create" size={18} color="#7C3AED" />
                 </Pressable>
                 {isAdmin && onOpenAdminConsole ? (
                   <Pressable
@@ -382,11 +384,11 @@ export function HomeScreen({
               </View>
             ) : null}
 
-            {/* Section Header: "Games" + "Game Room" pill */}
+            {/* Multi-Game Hub Header: "Jokoo Games" + "Game Room" pill */}
             <View style={styles.sectionHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <BrandEmblem size={28} />
-                <Text style={styles.sectionTitle}>Games</Text>
+                <Text style={styles.sectionTitle}>Jokoo Games</Text>
               </View>
               <Pressable
                 onPress={openJoinModal}
@@ -500,6 +502,90 @@ export function HomeScreen({
                 </LinearGradient>
               </Pressable>
             </View>
+
+            {/* 3D Flagship Mode Launcher: Hide and Seek (zero fake/unplayable games) */}
+            {onOpenHideAndSeek ? (
+              <Pressable
+                onPress={onOpenHideAndSeek}
+                disabled={isJoining}
+                accessibilityRole="button"
+                accessibilityLabel="Open 3D Hide and Seek"
+                style={({ pressed }) => [
+                  styles.framedBanner,
+                  styles.hideSeekBorder,
+                  Shadows.hero,
+                  { opacity: isJoining ? 0.7 : pressed ? 0.94 : 1 },
+                ]}
+              >
+                <Image source={HS_HUB_BANNER} style={styles.bannerImg} resizeMode="cover" />
+                <LinearGradient
+                  colors={['rgba(19,43,50,0.9)', 'rgba(19,43,50,0.42)', 'rgba(236,72,153,0.18)']}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={StyleSheet.absoluteFill}
+                />
+                <View style={styles.bannerTextWrap}>
+                  <View style={styles.hsChip}>
+                    <Ionicons name="cube" size={11} color="#FFFFFF" />
+                    <Text style={styles.hsChipText}>{HIDE_AND_SEEK_HUB_ENTRY.badge}</Text>
+                  </View>
+                  <Text style={styles.heroTitle}>{HIDE_AND_SEEK_HUB_ENTRY.title}</Text>
+                  <Text style={styles.hsSub}>{HIDE_AND_SEEK_HUB_ENTRY.subtitle}</Text>
+                </View>
+              </Pressable>
+            ) : null}
+
+            {/* Real Playable Mode: Guess My Drawing (Draw & Guess — fresh green theme, no mic clutter) */}
+            {onOpenGuessDrawing ? (
+              <Pressable
+                onPress={onOpenGuessDrawing}
+                disabled={isJoining}
+                accessibilityRole="button"
+                accessibilityLabel="Open Guess My Drawing"
+                style={({ pressed }) => [
+                  styles.framedBanner,
+                  styles.gdBorder,
+                  Shadows.hero,
+                  { opacity: isJoining ? 0.7 : pressed ? 0.94 : 1 },
+                ]}
+              >
+                <LinearGradient
+                  colors={['#7AD05B', '#52A838']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+                {/* Soft top glossy specular band matching illustrated party-game banners */}
+                <LinearGradient
+                  colors={['rgba(255,255,255,0.28)', 'rgba(255,255,255,0)']}
+                  style={styles.gdGlossBand}
+                />
+                {/* Crisp layered rainbow vector arc behind right badge */}
+                <View pointerEvents="none" style={styles.gdRainbowWrap}>
+                  <View style={[styles.gdArc, { width: 126, height: 126, borderRadius: 63, borderColor: 'rgba(239,68,68,0.28)' }]} />
+                  <View style={[styles.gdArc, { width: 106, height: 106, borderRadius: 53, borderColor: 'rgba(250,204,21,0.34)' }]} />
+                  <View style={[styles.gdArc, { width: 86, height: 86, borderRadius: 43, borderColor: 'rgba(56,189,248,0.34)' }]} />
+                </View>
+                <View style={styles.gdRow}>
+                  <View style={styles.bannerTextWrap}>
+                    <View style={styles.gdChip}>
+                      <Ionicons name="brush" size={11} color="#451A03" />
+                      <Text style={styles.gdChipText}>{GUESS_DRAWING_HUB_ENTRY.badge}</Text>
+                    </View>
+                    <Text style={styles.heroTitle}>{GUESS_DRAWING_HUB_ENTRY.title}</Text>
+                    <Text style={styles.gdSub}>{GUESS_DRAWING_HUB_ENTRY.subtitle}</Text>
+                  </View>
+                  <View style={styles.gdBadgeCluster}>
+                    <View style={styles.gdEaselBadge}>
+                      <Ionicons name="color-palette" size={30} color="#E86A58" />
+                    </View>
+                    <View style={styles.gdPencilChip}>
+                      <Ionicons name="pencil" size={13} color="#92400E" />
+                    </View>
+                  </View>
+                </View>
+              </Pressable>
+            ) : null}
           </View>
         </ScrollView>
 
@@ -571,6 +657,9 @@ export function HomeScreen({
       <RankingModal
         visible={rankingVisible}
         entries={leaderboard}
+        equippedFrameId={wallet.equippedFrameId}
+        equippedNameStyleId={wallet.equippedNameStyleId}
+        equippedTitleId={wallet.equippedTitleId}
         onClose={() => setRankingVisible(false)}
       />
 
@@ -930,6 +1019,119 @@ const styles = StyleSheet.create({
     height: 120,
     borderColor: '#F59E0B',
     backgroundColor: '#2A1E17',
+  },
+  hideSeekBorder: {
+    height: 98,
+    borderColor: '#EC4899',
+    backgroundColor: '#1E2D32',
+    marginTop: 2,
+  },
+  hsChip: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#EC4899',
+    borderRadius: Radii.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginBottom: 2,
+  },
+  hsChipText: {
+    color: '#FFFFFF',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  hsSub: {
+    color: '#FBCFE8',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  gdBorder: {
+    height: 94,
+    borderColor: '#FFF3CC',
+    backgroundColor: '#5BB040',
+    marginTop: 2,
+  },
+  gdGlossBand: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 36,
+  },
+  gdRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingRight: Spacing.md,
+  },
+  gdChip: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FFF3CC',
+    borderRadius: Radii.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginBottom: 2,
+  },
+  gdChipText: {
+    color: '#451A03',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  gdSub: {
+    color: '#ECFDF5',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  gdRainbowWrap: {
+    position: 'absolute',
+    right: -12,
+    bottom: -36,
+    width: 132,
+    height: 132,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gdArc: {
+    position: 'absolute',
+    borderWidth: 6,
+  },
+  gdBadgeCluster: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gdEaselBadge: {
+    width: 60,
+    height: 60,
+    borderRadius: 18,
+    backgroundColor: '#FFF8DC',
+    borderWidth: 2.5,
+    borderColor: '#F59E0B',
+    borderBottomWidth: 4,
+    borderBottomColor: '#D97706',
+    alignItems: 'center',
+    justifyContent: 'center',
+    transform: [{ rotate: '-6deg' }],
+  },
+  gdPencilChip: {
+    position: 'absolute',
+    bottom: -4,
+    right: -6,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#FDE047',
+    borderWidth: 1.5,
+    borderColor: '#B45309',
+    alignItems: 'center',
+    justifyContent: 'center',
+    transform: [{ rotate: '14deg' }],
   },
   tavernCardRow: {
     flexDirection: 'row',

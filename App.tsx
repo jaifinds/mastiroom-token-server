@@ -14,12 +14,18 @@ import {
   useWallet,
 } from '@/hooks';
 import { HangoutRoomScreen } from '@/screens/HangoutRoomScreen';
+import { GuessMyDrawingScreen } from '@/screens/GuessMyDrawingScreen';
+import { HideAndSeekScreen } from '@/screens/HideAndSeekScreen';
 import { HomeScreen } from '@/screens/HomeScreen';
 import { LoginScreen } from '@/screens/LoginScreen';
 import { ModeSelectScreen } from '@/screens/ModeSelectScreen';
 import { TrickstersCafeScreen } from '@/screens/TrickstersCafeScreen';
 import { VoiceRoomScreen } from '@/screens/VoiceRoomScreen';
 import { VoiceRoomsHubScreen } from '@/screens/VoiceRoomsHubScreen';
+import {
+  shouldPromptRejoinRoom,
+  type ActiveMatchSession,
+} from '@/domain/matchPresence';
 import {
   AdminConsoleModal,
   CreateRoomModal,
@@ -28,14 +34,19 @@ import {
   InsufficientCoinsModal,
   JoinCodeModal,
   ProfileModal,
+  RejoinMatchModal,
   SubmitWordsModal,
   WelcomeScreenModal,
 } from '@/components/modals';
+import { stopAllGameAudio } from '@/services/audio/stopAllGameAudio';
 import { bootstrapProductionDrivers } from '@/services/bootstrapProduction';
 import { resolveStartupRoute } from '@/services/firebase';
 import { services } from '@/services/ServiceContainer';
+import { restorePortraitOrientation } from '@/services/tricksters/trickstersOrientation';
 import {
+  clearActiveMatchSession,
   hasSeenInstallWelcome,
+  loadActiveMatchSession,
   markInstallWelcomeSeen,
 } from '@/services/storage/sessionStorage';
 import type { PlayerProfile, ProfileUpdateInput, StakeTier } from '@/types';
@@ -55,6 +66,14 @@ function SpyVoiceApp() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [showModeSelect, setShowModeSelect] = useState(false);
   const [showTrickstersCafe, setShowTrickstersCafe] = useState(false);
+  const [trickstersRejoinRoomId, setTrickstersRejoinRoomId] = useState<string | null>(null);
+  const [showHideAndSeek, setShowHideAndSeek] = useState(false);
+  const [hideAndSeekRejoinRoomId, setHideAndSeekRejoinRoomId] = useState<string | null>(null);
+  const [showGuessDrawing, setShowGuessDrawing] = useState(false);
+  const [guessDrawingRejoinRoomId, setGuessDrawingRejoinRoomId] = useState<string | null>(null);
+  const [pendingRejoin, setPendingRejoin] = useState<ActiveMatchSession | null>(null);
+  const [rejoinBusy, setRejoinBusy] = useState(false);
+  const [rejoinChecked, setRejoinChecked] = useState(false);
   const [showVoiceRoomsHub, setShowVoiceRoomsHub] = useState(false);
   const [hubFriendsVisible, setHubFriendsVisible] = useState(false);
   const [hubProfileVisible, setHubProfileVisible] = useState(false);
@@ -154,7 +173,21 @@ function SpyVoiceApp() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (game.room || hangout.activeRoom) return false;
+      if (showGuessDrawing) {
+        stopAllGameAudio();
+        void restorePortraitOrientation();
+        setShowGuessDrawing(false);
+        return true;
+      }
+      if (showHideAndSeek) {
+        stopAllGameAudio();
+        void restorePortraitOrientation();
+        setShowHideAndSeek(false);
+        return true;
+      }
       if (showTrickstersCafe) {
+        stopAllGameAudio();
+        void restorePortraitOrientation();
         setShowTrickstersCafe(false);
         return true;
       }
@@ -169,7 +202,7 @@ function SpyVoiceApp() {
       return false;
     });
     return () => sub.remove();
-  }, [game.room, hangout.activeRoom, showModeSelect, showTrickstersCafe, showVoiceRoomsHub]);
+  }, [game.room, hangout.activeRoom, showGuessDrawing, showHideAndSeek, showModeSelect, showTrickstersCafe, showVoiceRoomsHub]);
 
   const handleGuestLogin = useCallback(async (preferredName?: string) => {
     setAuthLoading(true);
@@ -233,7 +266,101 @@ function SpyVoiceApp() {
     [friendsState, tasksState],
   );
 
+  // Check on reopen whether this player still holds a seat in an active Spy, Tricksters, or Hide and Seek match
+  useEffect(() => {
+    if (
+      isRestoringSession ||
+      !player ||
+      rejoinChecked ||
+      game.room ||
+      showTrickstersCafe ||
+      showHideAndSeek ||
+      showGuessDrawing
+    ) {
+      return;
+    }
+    let active = true;
+    void (async () => {
+      const saved = await loadActiveMatchSession();
+      if (!active) return;
+      setRejoinChecked(true);
+      if (!saved || saved.playerId !== player.id) {
+        if (saved) await clearActiveMatchSession();
+        return;
+      }
+      const remote =
+        saved.game === 'spy'
+          ? await services.room.fetchRoomForRejoin?.(saved.roomId)
+          : saved.game === 'tricksters'
+            ? await services.tricksters?.fetchRoomForRejoin?.(saved.roomId)
+            : saved.game === 'hide_and_seek'
+              ? await services.hideAndSeek?.fetchRoomForRejoin?.(saved.roomId)
+              : await services.guessDrawing?.fetchRoomForRejoin?.(saved.roomId);
+      if (!active) return;
+      if (shouldPromptRejoinRoom(saved, remote ?? null)) {
+        setPendingRejoin(saved);
+      } else {
+        await clearActiveMatchSession();
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [game.room, isRestoringSession, player, rejoinChecked, showGuessDrawing, showHideAndSeek, showTrickstersCafe]);
+
+  const handleConfirmRejoin = useCallback(async () => {
+    if (!pendingRejoin) return;
+    setRejoinBusy(true);
+    try {
+      if (pendingRejoin.game === 'tricksters') {
+        setTrickstersRejoinRoomId(pendingRejoin.roomId);
+        setShowTrickstersCafe(true);
+        setPendingRejoin(null);
+      } else if (pendingRejoin.game === 'hide_and_seek') {
+        setHideAndSeekRejoinRoomId(pendingRejoin.roomId);
+        setShowHideAndSeek(true);
+        setPendingRejoin(null);
+      } else if (pendingRejoin.game === 'guess_drawing') {
+        setGuessDrawingRejoinRoomId(pendingRejoin.roomId);
+        setShowGuessDrawing(true);
+        setPendingRejoin(null);
+      } else {
+        const ok = await game.rejoinActiveRoom(pendingRejoin.roomId);
+        if (ok) {
+          setPendingRejoin(null);
+        } else {
+          await clearActiveMatchSession();
+          setPendingRejoin(null);
+        }
+      }
+    } finally {
+      setRejoinBusy(false);
+    }
+  }, [game, pendingRejoin]);
+
+  const handleDeclineRejoin = useCallback(async () => {
+    if (!pendingRejoin) return;
+    setRejoinBusy(true);
+    try {
+      if (pendingRejoin.game === 'tricksters') {
+        await services.tricksters?.leaveRoom(pendingRejoin.roomId, pendingRejoin.playerId);
+      } else if (pendingRejoin.game === 'hide_and_seek') {
+        await services.hideAndSeek?.leaveRoom(pendingRejoin.roomId, pendingRejoin.playerId);
+      } else if (pendingRejoin.game === 'guess_drawing') {
+        await services.guessDrawing?.leaveRoom(pendingRejoin.roomId, pendingRejoin.playerId);
+      } else {
+        await services.room.leaveRoom(pendingRejoin.roomId, pendingRejoin.playerId);
+      }
+      await clearActiveMatchSession();
+      setPendingRejoin(null);
+    } finally {
+      setRejoinBusy(false);
+    }
+  }, [pendingRejoin]);
+
   const handleSignOut = useCallback(async () => {
+    stopAllGameAudio();
+    void restorePortraitOrientation();
     if (hangout.activeRoom) {
       await hangout.leaveRoom();
     }
@@ -242,13 +369,23 @@ function SpyVoiceApp() {
     }
     setShowModeSelect(false);
     setShowTrickstersCafe(false);
+    setTrickstersRejoinRoomId(null);
+    setShowHideAndSeek(false);
+    setHideAndSeekRejoinRoomId(null);
+    setShowGuessDrawing(false);
+    setGuessDrawingRejoinRoomId(null);
+    setPendingRejoin(null);
+    setRejoinChecked(false);
     setShowVoiceRoomsHub(false);
     setAdminConsoleVisible(false);
     setAdminWelcomeDismissed(false);
+    await clearActiveMatchSession();
     await services.auth.signOut();
   }, [game, hangout]);
 
   const handleDeleteAccount = useCallback(async () => {
+    stopAllGameAudio();
+    void restorePortraitOrientation();
     if (hangout.activeRoom) {
       await hangout.leaveRoom();
     }
@@ -257,7 +394,15 @@ function SpyVoiceApp() {
     }
     setShowModeSelect(false);
     setShowTrickstersCafe(false);
+    setTrickstersRejoinRoomId(null);
+    setShowHideAndSeek(false);
+    setHideAndSeekRejoinRoomId(null);
+    setShowGuessDrawing(false);
+    setGuessDrawingRejoinRoomId(null);
+    setPendingRejoin(null);
+    setRejoinChecked(false);
     setShowVoiceRoomsHub(false);
+    await clearActiveMatchSession();
     await services.auth.deleteAccount();
   }, [game, hangout]);
 
@@ -357,6 +502,13 @@ function SpyVoiceApp() {
           privateState={game.privateState}
           voice={game.voice}
           coinBalance={walletState.wallet.balance}
+          equippedFrameId={walletState.wallet.equippedFrameId}
+          entryEffectId={walletState.wallet.equippedEntryEffectId}
+          chatBubbleId={walletState.wallet.equippedChatBubbleId}
+          emojiPackIds={walletState.wallet.ownedEmojiPackIds}
+          nameStyleId={walletState.wallet.equippedNameStyleId}
+          bannerId={walletState.wallet.equippedBannerId}
+          titleId={walletState.wallet.equippedTitleId}
           honorToast={game.honorToast}
           friends={friendsState.friends}
           suggestedFriends={friendsState.suggested}
@@ -494,6 +646,43 @@ function SpyVoiceApp() {
         />
       </>
     );
+  } else if (showGuessDrawing) {
+    activeScreen = (
+      <>
+        <StatusBar style="light" />
+        <GuessMyDrawingScreen
+          player={player}
+          equippedAvatarId={walletState.wallet.equippedAvatarId}
+          rejoinRoomId={guessDrawingRejoinRoomId}
+          onRejoinHandled={() => setGuessDrawingRejoinRoomId(null)}
+          onExitToHome={() => {
+            stopAllGameAudio();
+            void restorePortraitOrientation();
+            setGuessDrawingRejoinRoomId(null);
+            setShowGuessDrawing(false);
+          }}
+        />
+      </>
+    );
+  } else if (showHideAndSeek) {
+    activeScreen = (
+      <>
+        <StatusBar style="light" />
+        <HideAndSeekScreen
+          player={player}
+          coinBalance={walletState.wallet.balance}
+          equippedAvatarId={walletState.wallet.equippedAvatarId}
+          rejoinRoomId={hideAndSeekRejoinRoomId}
+          onRejoinHandled={() => setHideAndSeekRejoinRoomId(null)}
+          onExitToHome={() => {
+            stopAllGameAudio();
+            void restorePortraitOrientation();
+            setHideAndSeekRejoinRoomId(null);
+            setShowHideAndSeek(false);
+          }}
+        />
+      </>
+    );
   } else if (showTrickstersCafe) {
     activeScreen = (
       <>
@@ -502,8 +691,18 @@ function SpyVoiceApp() {
           player={player}
           coinBalance={walletState.wallet.balance}
           equippedAvatarId={walletState.wallet.equippedAvatarId}
-          onExitToHome={() => setShowTrickstersCafe(false)}
+          rejoinRoomId={trickstersRejoinRoomId}
+          onRejoinHandled={() => setTrickstersRejoinRoomId(null)}
+          onExitToHome={() => {
+            stopAllGameAudio();
+            void restorePortraitOrientation();
+            setTrickstersRejoinRoomId(null);
+            setShowTrickstersCafe(false);
+          }}
           onOpenEarnCoins={() => {
+            stopAllGameAudio();
+            void restorePortraitOrientation();
+            setTrickstersRejoinRoomId(null);
             setShowTrickstersCafe(false);
             setOpenEconomyTrigger((n) => n + 1);
           }}
@@ -645,6 +844,8 @@ function SpyVoiceApp() {
         onClearRoomError={game.clearError}
         onRefreshActiveRooms={game.refreshActiveRooms}
         onOpenTrickstersCafe={() => setShowTrickstersCafe(true)}
+        onOpenHideAndSeek={() => setShowHideAndSeek(true)}
+        onOpenGuessDrawing={() => setShowGuessDrawing(true)}
         onOpenModeSelect={() => setShowModeSelect(true)}
         onOpenVoiceRoomsHub={() => setShowVoiceRoomsHub(true)}
         onQuickPlay={(isWordlessSpy = false) => {
@@ -734,6 +935,16 @@ function SpyVoiceApp() {
     <View style={{ flex: 1 }}>
       {activeScreen}
       <OtaUpdateBanner ota={ota} />
+      <RejoinMatchModal
+        session={pendingRejoin}
+        isBusy={rejoinBusy}
+        onRejoin={() => {
+          void handleConfirmRejoin();
+        }}
+        onLeave={() => {
+          void handleDeclineRejoin();
+        }}
+      />
     </View>
   );
 }

@@ -1,3 +1,4 @@
+import type { PublicCosmeticShowcase } from '@/domain/publicCosmetics';
 export type RankTier = 'Bronze' | 'Silver' | 'Gold' | 'Platinum' | 'Diamond' | 'Legend';
 
 export type AuthProvider = 'guest' | 'google' | 'phone';
@@ -11,6 +12,7 @@ export interface PlayerProfile {
   avatarId: string;
   dpUri: string | null;
   badgeId: string;
+  equippedCosmetics?: PublicCosmeticShowcase;
   rank: RankTier;
   rankPoints: number;
   xp: number;

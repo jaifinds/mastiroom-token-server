@@ -23,6 +23,8 @@ export interface GameRoomService {
     player: CreateRoomInput['host'],
   ): Promise<{ ok: true; state: RoomPublicState } | { ok: false; error: string }>;
   leaveRoom(roomId: string, playerId: string): Promise<void>;
+  sendHeartbeat?(roomId: string, playerId: string): Promise<void>;
+  fetchRoomForRejoin?(roomId: string): Promise<RoomPublicState | null>;
   getRoomState(roomId: string): RoomPublicState | null;
   subscribe(roomId: string, listener: RoomStateListener): () => void;
   subscribeHonorEntries(roomId: string, listener: HonorListener): () => void;
@@ -30,7 +32,12 @@ export interface GameRoomService {
   updatePlayerProfileInRoom(
     roomId: string,
     playerId: string,
-    patch: Partial<Pick<RoomPlayer, 'displayName' | 'avatarId' | 'dpUri' | 'badgeId' | 'level'>>,
+    patch: Partial<
+      Pick<
+        RoomPlayer,
+        'displayName' | 'avatarId' | 'dpUri' | 'badgeId' | 'level' | 'equippedCosmetics'
+      >
+    >,
   ): void;
   setPlayerMuted(roomId: string, playerId: string, muted: boolean): void;
   setSpeakingPlayers(roomId: string, speakingIds: string[]): void;

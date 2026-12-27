@@ -7,3 +7,6 @@ export * from './HangoutVoiceRoomService';
 export * from './CoinEconomyService';
 export * from './AdvertisingService';
 export * from './WordSubmissionService';
+export * from './TrickstersCafeService';
+export * from './HideAndSeekService';
+export * from './GuessDrawingService';

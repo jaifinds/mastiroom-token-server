@@ -9,12 +9,22 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AppButton, AvatarBadge, RankChip, XpProgressBar } from '@/components/ui';
-import { COSMETIC_CATALOG } from '@/constants';
-import { DEFAULT_DOB, computeAgeFromDob, validateProfileInput } from '@/domain';
+import { COSMETIC_CATALOG, ECONOMY_CONFIG } from '@/constants';
+import {
+  DEFAULT_DOB,
+  computeAgeFromDob,
+  resolveNameStyleColor,
+  resolveProfileBannerGradient,
+  resolveTitleTag,
+  validateProfileInput,
+} from '@/domain';
+import { services } from '@/services/ServiceContainer';
+import { pickCustomGalleryAvatar } from '@/services/storage/galleryPicker';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
 import type { GenderOption, PlayerProfile, ProfileUpdateInput } from '@/types';
 
@@ -49,6 +59,7 @@ export function ProfileModal({
 }: ProfileModalProps) {
   const [name, setName] = useState(player.displayName);
   const [avatarId, setAvatarId] = useState(player.avatarId);
+  const [dpUriDraft, setDpUriDraft] = useState<string | null>(player.dpUri ?? null);
   const [dob, setDob] = useState(player.dob ?? DEFAULT_DOB);
   const [gender, setGender] = useState<GenderOption | null>(player.gender);
   const [customGender, setCustomGender] = useState(player.customGender ?? '');
@@ -61,6 +72,7 @@ export function ProfileModal({
     if (visible) {
       setName(player.displayName);
       setAvatarId(player.avatarId);
+      setDpUriDraft(player.dpUri ?? null);
       setDob(player.dob ?? DEFAULT_DOB);
       setGender(player.gender);
       setCustomGender(player.customGender ?? '');
@@ -70,9 +82,51 @@ export function ProfileModal({
   }, [player, visible]);
 
   const avatarOptions = COSMETIC_CATALOG.filter(
-    (c) => c.kind === 'avatar' && ownedAvatarIds.includes(c.id),
+    (c) => (c.kind === 'avatar' || c.kind === 'animated_avatar') && ownedAvatarIds.includes(c.id),
   );
   const computedAge = computeAgeFromDob(dob);
+
+  const handleGalleryUpload = async () => {
+    const fee = ECONOMY_CONFIG.customGalleryDpFee;
+    if (services.economy.getWallet().balance < fee) {
+      setFeedback({
+        kind: 'error',
+        message: `Need ${fee} Gold to apply a custom Gallery DP. Watch a rewarded ad first!`,
+      });
+      return;
+    }
+    const picked = await pickCustomGalleryAvatar();
+    if (!picked.ok || !picked.uri) {
+      setFeedback({ kind: 'info', message: picked.message });
+      return;
+    }
+    if (services.economy.spendGoldAction) {
+      const debit = await services.economy.spendGoldAction(
+        `gallery_dp:${player.id}:${Date.now()}`,
+        fee,
+        'gallery_dp_fee',
+        `Custom Gallery DP (-${fee} Gold)`,
+        { dpUri: picked.uri },
+      );
+      if (!debit.ok) {
+        setFeedback({ kind: 'error', message: debit.errorMessage ?? 'Could not deduct Gold.' });
+        return;
+      }
+    } else {
+      setFeedback({ kind: 'error', message: 'Gold economy service unavailable.' });
+      return;
+    }
+    const saveRes = await onSave({ dpUri: picked.uri });
+    if (!saveRes.ok) {
+      setFeedback({
+        kind: 'error',
+        message: saveRes.errorMessage ?? 'DP unlock saved, but profile sync failed. Tap Save to retry.',
+      });
+      return;
+    }
+    setDpUriDraft(picked.uri);
+    setFeedback({ kind: 'success', message: `Custom Gallery DP updated (-${fee} Gold)!` });
+  };
 
   const handleSave = async () => {
     const patch: ProfileUpdateInput = {
@@ -96,13 +150,49 @@ export function ProfileModal({
       return;
     }
 
+    const isRenaming = name.trim() !== player.displayName;
+    if (isRenaming) {
+      const fee = ECONOMY_CONFIG.renameCardFee;
+      if (services.economy.getWallet().balance < fee) {
+        setFeedback({
+          kind: 'error',
+          message: `Changing your name costs ${fee} Gold (Rename Card). Watch a rewarded ad first!`,
+        });
+        return;
+      }
+      if (!services.economy.spendGoldAction) {
+        setFeedback({ kind: 'error', message: 'Rename Card service unavailable.' });
+        return;
+      }
+      const debit = await services.economy.spendGoldAction(
+        `rename:${player.id}:${Date.now()}`,
+        fee,
+        'rename_card',
+        `Rename Card: ${player.displayName} → ${name.trim()} (-${fee} Gold)`,
+      );
+      if (!debit.ok) {
+        setFeedback({ kind: 'error', message: debit.errorMessage ?? 'Rename failed.' });
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
       const res = await onSave(patch);
       setFeedback(
         res.ok
-          ? { kind: 'success', message: 'Profile saved! Only your computed age is visible to others.' }
-          : { kind: 'error', message: res.errorMessage ?? 'Could not save profile.' },
+          ? {
+              kind: 'success',
+              message: isRenaming
+                ? `Renamed to ${name.trim()} (-${ECONOMY_CONFIG.renameCardFee} Gold)!`
+                : 'Profile saved! Only your computed age is visible to others.',
+            }
+          : {
+              kind: 'error',
+              message: isRenaming
+                ? `${res.errorMessage ?? 'Profile sync failed.'} Rename Card debit was recorded; tap Save again to retry.`
+                : (res.errorMessage ?? 'Could not save profile.'),
+            },
       );
     } finally {
       setIsSaving(false);
@@ -175,33 +265,65 @@ export function ProfileModal({
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.body}>
-            <View style={styles.summaryCard}>
-              <AvatarBadge
-                avatarId={avatarId}
-                dpUri={player.dpUri}
-                badgeId={player.badgeId}
-                size={60}
-                level={player.level}
-              />
-              <View style={styles.summaryCopy}>
-                <View style={styles.nameRow}>
-                  <Text style={[Typography.sectionTitle, styles.summaryName]} numberOfLines={1}>
-                    {player.displayName}
-                  </Text>
-                  <RankChip rank={player.rank} compact />
-                </View>
-                <View style={styles.tagAgeRow}>
-                  <Pressable onPress={handleCopyTag} style={styles.tagPill}>
-                    <Text style={[Typography.micro, styles.tagText]}>{player.playerTag}</Text>
-                    <Ionicons name="copy-outline" size={12} color={Colors.primaryDark} />
-                  </Pressable>
-                  {computedAge !== null ? (
-                    <Text style={[Typography.micro, styles.agePublic]}>Age {computedAge}</Text>
-                  ) : null}
-                </View>
-                <XpProgressBar xp={player.xp} />
-              </View>
-            </View>
+            {(() => {
+              const w = services.economy.getWallet();
+              const bannerColors = resolveProfileBannerGradient(w.equippedBannerId);
+              const isDarkBanner = w.equippedBannerId && w.equippedBannerId !== 'bn-default';
+              const titleTag = resolveTitleTag(w.equippedTitleId);
+              const nameColor = resolveNameStyleColor(w.equippedNameStyleId);
+              return (
+                <LinearGradient colors={bannerColors} style={styles.summaryCard}>
+                  <AvatarBadge
+                    avatarId={avatarId}
+                    dpUri={dpUriDraft}
+                    badgeId={player.badgeId}
+                    frameId={w.equippedFrameId}
+                    size={60}
+                    level={player.level}
+                  />
+                  <View style={styles.summaryCopy}>
+                    <View style={styles.nameRow}>
+                      <Text
+                        style={[
+                          Typography.sectionTitle,
+                          styles.summaryName,
+                          isDarkBanner ? { color: nameColor } : undefined,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {player.displayName}
+                      </Text>
+                      {titleTag ? (
+                        <View style={{ backgroundColor: titleTag.bg, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 }}>
+                          <Text style={{ color: titleTag.fg, fontSize: 9, fontWeight: '900' }}>
+                            {titleTag.text}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <RankChip rank={player.rank} compact />
+                    </View>
+                    <View style={styles.tagAgeRow}>
+                      <Pressable onPress={handleCopyTag} style={styles.tagPill}>
+                        <Text style={[Typography.micro, styles.tagText]}>{player.playerTag}</Text>
+                        <Ionicons name="copy-outline" size={12} color={Colors.primaryDark} />
+                      </Pressable>
+                      {computedAge !== null ? (
+                        <Text
+                          style={[
+                            Typography.micro,
+                            styles.agePublic,
+                            isDarkBanner ? { color: '#E2E8F0' } : undefined,
+                          ]}
+                        >
+                          Age {computedAge}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <XpProgressBar xp={player.xp} />
+                  </View>
+                </LinearGradient>
+              );
+            })()}
 
             {feedback ? (
               <View
@@ -238,16 +360,30 @@ export function ProfileModal({
             </Text>
 
             <View style={styles.field}>
-              <Text style={[Typography.caption, styles.label]}>Avatar (DP)</Text>
+              <View style={styles.dpHeader}>
+                <Text style={[Typography.caption, styles.label]}>Avatar (DP)</Text>
+                <Pressable
+                  onPress={() => { void handleGalleryUpload(); }}
+                  style={styles.uploadBtn}
+                >
+                  <Ionicons name="images-outline" size={14} color={Colors.primaryDark} />
+                  <Text style={[Typography.micro, styles.uploadText]}>
+                    Gallery DP ({ECONOMY_CONFIG.customGalleryDpFee} Gold)
+                  </Text>
+                </Pressable>
+              </View>
               <View style={styles.avatarRow}>
                 {avatarOptions.map((item) => (
                   <Pressable
                     key={item.id}
-                    onPress={() => setAvatarId(item.id)}
+                    onPress={() => {
+                      setAvatarId(item.id);
+                      setDpUriDraft(null);
+                    }}
                     style={[
                       styles.avatarChoice,
                       { backgroundColor: item.accentColor },
-                      avatarId === item.id && styles.avatarSelected,
+                      avatarId === item.id && !dpUriDraft && styles.avatarSelected,
                     ]}
                   >
                     <Text style={styles.avatarEmoji}>{item.symbol}</Text>
@@ -257,7 +393,14 @@ export function ProfileModal({
             </View>
 
             <View style={styles.field}>
-              <Text style={[Typography.caption, styles.label]}>Player Name (Public)</Text>
+              <View style={styles.dpHeader}>
+                <Text style={[Typography.caption, styles.label]}>Player Name (Public)</Text>
+                {name.trim() !== player.displayName ? (
+                  <Text style={[Typography.micro, { color: '#B45309', fontWeight: '900' }]}>
+                    Rename Card: {ECONOMY_CONFIG.renameCardFee} Gold
+                  </Text>
+                ) : null}
+              </View>
               <TextInput
                 value={name}
                 onChangeText={setName}

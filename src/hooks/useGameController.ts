@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { ECONOMY_CONFIG, GAME_ROOM_CONFIG, GAME_TIMERS, STAKES_CONFIG } from '@/constants';
-import { computeAgeFromDob } from '@/domain';
+import { buildPublicCosmeticsFromWallet, computeAgeFromDob } from '@/domain';
+import {
+  HEARTBEAT_INTERVAL_MS,
+  resolveBackgroundPresenceAction,
+} from '@/domain/matchPresence';
 import { selectBestJoinableRooms } from '@/domain/matchmaking';
 import { isActiveMidGamePhase, shouldReconnectVoiceOnResume } from '@/domain/voiceRecovery';
 import {
@@ -12,6 +16,10 @@ import {
   sanitizeChatMessage,
 } from '@/security';
 import { services } from '@/services/ServiceContainer';
+import {
+  clearActiveMatchSession,
+  saveActiveMatchSession,
+} from '@/services/storage/sessionStorage';
 import type {
   ActiveRoomSummary,
   CategoryId,
@@ -65,12 +73,20 @@ export function useGameController(
   const mountedRef = useRef(true);
   const activeRoomIdRef = useRef<string | null>(null);
   const roomRef = useRef<RoomPublicState | null>(null);
+  const playerRef = useRef<PlayerProfile | null>(player);
+  const leaveRoomRef = useRef<((opts?: { applyExitPenalty?: boolean }) => Promise<void>) | null>(
+    null,
+  );
   const appStateRef = useRef(AppState.currentState);
+  const voiceReconnectInFlightRef = useRef(false);
   const phaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     roomRef.current = room;
   }, [room]);
+  useEffect(() => {
+    playerRef.current = player;
+  }, [player]);
   const autoStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoStartTickRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const honorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -132,10 +148,18 @@ export function useGameController(
       }
 
       if (xpEarned > 0) {
+        let finalXp = xpEarned;
+        if (
+          (services.economy.getWallet().doubleXpMatchesLeft ?? 0) > 0 &&
+          services.economy.consumeDoubleXpBooster
+        ) {
+          const consumed = await services.economy.consumeDoubleXpBooster();
+          if (consumed) finalXp = xpEarned * 2;
+        }
         const xpRes = await services.auth.awardXp(
           rewardKey,
-          xpEarned,
-          `Round ${roundNumber} EXP`,
+          finalXp,
+          finalXp > xpEarned ? `Round ${roundNumber} EXP (2x Booster!)` : `Round ${roundNumber} EXP`,
         );
         if (mountedRef.current && xpRes.ok && xpRes.leveledUp) {
           setLevelUpFeedback({
@@ -167,26 +191,37 @@ export function useGameController(
     const appSub = AppState.addEventListener('change', (nextState) => {
       const prev = appStateRef.current;
       appStateRef.current = nextState;
-      // Minimize/background keeps session alive with ZERO exit penalty.
-      // Returning to foreground gently reconnects LiveKit if the socket dropped.
-      if (
-        prev !== 'active' &&
-        nextState === 'active' &&
-        roomRef.current &&
-        player &&
-        shouldReconnectVoiceOnResume(services.voice.getState().connectionState, true)
-      ) {
-        const activeRoom = roomRef.current;
-        setIsVoiceReconnecting(true);
-        void services.voice
-          .connect(
-            activeRoom.roomCode,
-            player.id,
-            activeRoom.players.map((p) => p.id),
-          )
-          .finally(() => {
-            if (mountedRef.current) setIsVoiceReconnecting(false);
-          });
+      const activeRoom = roomRef.current;
+      const activePlayer = playerRef.current;
+
+      // LOBBY / pre-match / post-match -> immediate auto-kick on background so no ghosts stick.
+      // Active match -> keep seat & session alive, reconnect LiveKit gently on return (~0.1s).
+      if (nextState === 'background' && activeRoom && activePlayer) {
+        if (resolveBackgroundPresenceAction('spy', activeRoom.phase) === 'auto_kick') {
+          void leaveRoomRef.current?.({ applyExitPenalty: false });
+        }
+        return;
+      }
+
+      if (prev !== 'active' && nextState === 'active' && activeRoom && activePlayer) {
+        void services.room.sendHeartbeat?.(activeRoom.roomId, activePlayer.id);
+        if (
+          !voiceReconnectInFlightRef.current &&
+          shouldReconnectVoiceOnResume(services.voice.getState().connectionState, true)
+        ) {
+          voiceReconnectInFlightRef.current = true;
+          setIsVoiceReconnecting(true);
+          void services.voice
+            .connect(
+              activeRoom.roomCode,
+              activePlayer.id,
+              activeRoom.players.map((p) => p.id),
+            )
+            .finally(() => {
+              voiceReconnectInFlightRef.current = false;
+              if (mountedRef.current) setIsVoiceReconnecting(false);
+            });
+        }
       }
     });
 
@@ -200,19 +235,62 @@ export function useGameController(
       unsubRoomRef.current?.();
       unsubHonorRef.current?.();
     };
-  }, [clearAutoStartTimers, clearHonorTimer, clearPhaseTimer, player]);
+  }, [clearAutoStartTimers, clearHonorTimer, clearPhaseTimer]);
 
-  // Sync updated profile (name, DP, badge, level) into active room immediately
+  // Persist active match session for Rejoin Popup; clear in LOBBY/RESULTS
+  const roomIdForPresence = room?.roomId ?? null;
+  const roomCodeForPresence = room?.roomCode ?? null;
+  const roomPhaseForPresence = room?.phase ?? null;
+  const playerIdForPresence = player?.id ?? null;
+
   useEffect(() => {
-    if (!player || !activeRoomIdRef.current) return;
-    services.room.updatePlayerProfileInRoom(activeRoomIdRef.current, player.id, {
-      displayName: player.displayName,
+    if (!roomIdForPresence || !roomCodeForPresence || !roomPhaseForPresence || !playerIdForPresence) {
+      return;
+    }
+    const action = resolveBackgroundPresenceAction('spy', roomPhaseForPresence);
+    if (action === 'keep_and_rejoin') {
+      void saveActiveMatchSession({
+        game: 'spy',
+        roomId: roomIdForPresence,
+        roomCode: roomCodeForPresence,
+        playerId: playerIdForPresence,
+        phase: roomPhaseForPresence,
+        savedAt: Date.now(),
+      });
+    } else {
+      void clearActiveMatchSession();
+    }
+  }, [playerIdForPresence, roomCodeForPresence, roomIdForPresence, roomPhaseForPresence]);
+
+  // Send affordable 10s heartbeat strictly keyed on roomId/playerId (never on full `room` snapshot!)
+  useEffect(() => {
+    if (!roomIdForPresence || !playerIdForPresence) return;
+    void services.room.sendHeartbeat?.(roomIdForPresence, playerIdForPresence);
+    const hb = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        void services.room.sendHeartbeat?.(roomIdForPresence, playerIdForPresence);
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+    return () => clearInterval(hb);
+  }, [playerIdForPresence, roomIdForPresence]);
+
+  // Sync updated profile (name, DP, badge, level, safe equipped cosmetics) into active room immediately
+  const profileId = player?.id ?? null;
+  const profileName = player?.displayName ?? null;
+  const profileDp = player?.dpUri ?? null;
+  const profileLevel = player?.level ?? 1;
+
+  useEffect(() => {
+    if (!profileId || !profileName || !activeRoomIdRef.current) return;
+    services.room.updatePlayerProfileInRoom(activeRoomIdRef.current, profileId, {
+      displayName: profileName,
       avatarId: equippedAvatarId,
-      dpUri: player.dpUri,
+      dpUri: profileDp,
       badgeId: equippedBadgeId,
-      level: player.level,
+      level: profileLevel,
+      equippedCosmetics: buildPublicCosmeticsFromWallet(services.economy.getWallet()),
     });
-  }, [equippedAvatarId, equippedBadgeId, player]);
+  }, [equippedAvatarId, equippedBadgeId, profileDp, profileId, profileLevel, profileName]);
 
   const attachRoomSubscriptions = useCallback(
     (roomId: string) => {
@@ -287,32 +365,35 @@ export function useGameController(
     };
   }, [allReadyForAuto, clearAutoStartTimers, roomIdForAuto, roomPhaseForAuto]);
 
-  // Authoritative phase & per-turn countdown timer (always cleared on change / unmount)
+  // Authoritative phase & per-turn countdown timer (keyed on primitives so chat/mute updates never reset timers)
+  const timerRoomId = room?.roomId ?? null;
+  const timerPhase = room?.phase ?? null;
+  const timerDeadlineMs = room?.phaseDeadlineMs ?? null;
+  const timerPlayerId = player?.id ?? null;
+
   useEffect(() => {
     clearPhaseTimer();
-    if (!room || !player || !room.phaseDeadlineMs) return;
+    if (!timerRoomId || !timerPlayerId || !timerPhase || !timerDeadlineMs) return;
 
-    const remainingMs = Math.max(0, room.phaseDeadlineMs - Date.now());
-    const roomId = room.roomId;
-    const currentPhase = room.phase;
+    const remainingMs = Math.max(0, timerDeadlineMs - Date.now());
 
     phaseTimerRef.current = setTimeout(async () => {
-      if (!mountedRef.current || activeRoomIdRef.current !== roomId) return;
+      if (!mountedRef.current || activeRoomIdRef.current !== timerRoomId) return;
       try {
-        if (currentPhase === 'CATEGORY_VOTE') {
-          await services.engine.finalizeCategoryVote(roomId);
-          const priv = services.engine.getPrivateState(roomId, player.id);
+        if (timerPhase === 'CATEGORY_VOTE') {
+          await services.engine.finalizeCategoryVote(timerRoomId);
+          const priv = services.engine.getPrivateState(timerRoomId, timerPlayerId);
           if (mountedRef.current) {
             setPrivateState(priv);
           }
-        } else if (currentPhase === 'WORD_REVEAL') {
-          await services.engine.beginDiscussion(roomId);
-        } else if (currentPhase === 'DISCUSSION') {
-          await services.engine.advanceSpeakerTurn(roomId, undefined, { fromTimer: true });
-        } else if (currentPhase === 'PLAYER_VOTE') {
-          const { results } = await services.engine.finalizePlayerVote(roomId, player.id);
+        } else if (timerPhase === 'WORD_REVEAL') {
+          await services.engine.beginDiscussion(timerRoomId);
+        } else if (timerPhase === 'DISCUSSION') {
+          await services.engine.advanceSpeakerTurn(timerRoomId, undefined, { fromTimer: true });
+        } else if (timerPhase === 'PLAYER_VOTE') {
+          const { results } = await services.engine.finalizePlayerVote(timerRoomId, timerPlayerId);
           await awardRoundRewards(
-            roomId,
+            timerRoomId,
             results.roundNumber,
             results.localPlayerReward,
             results.localPlayerXpEarned,
@@ -329,7 +410,7 @@ export function useGameController(
     return () => {
       clearPhaseTimer();
     };
-  }, [awardRoundRewards, clearPhaseTimer, player, room]);
+  }, [awardRoundRewards, clearPhaseTimer, timerDeadlineMs, timerPhase, timerPlayerId, timerRoomId]);
 
   const enterRoom = useCallback(
     async (options: {
@@ -394,6 +475,7 @@ export function useGameController(
           level: player.level,
           age: computeAgeFromDob(player.dob),
           gender: player.gender === 'custom' ? player.customGender : player.gender,
+          equippedCosmetics: buildPublicCosmeticsFromWallet(services.economy.getWallet()),
         };
         const resolvedMode: RoomMode = stakeTier === 'ranked' ? 'ranked' : options.mode;
         const isWordless = Boolean(options.isWordlessSpy);
@@ -445,11 +527,21 @@ export function useGameController(
 
         attachRoomSubscriptions(targetRoom.roomId);
         refreshActiveRooms();
-        await services.voice.connect(
-          targetRoom.roomCode,
-          player.id,
-          targetRoom.players.map((p) => p.id),
-        );
+        try {
+          await services.voice.connect(
+            targetRoom.roomCode,
+            player.id,
+            targetRoom.players.map((p) => p.id),
+          );
+        } catch (voiceErr) {
+          if (mountedRef.current) {
+            setErrorMessage(
+              voiceErr instanceof Error
+                ? `Joined room, but voice failed: ${voiceErr.message}`
+                : 'Joined room, but voice connection failed. Tap mic to retry.',
+            );
+          }
+        }
         return true;
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Unable to enter room.');
@@ -481,6 +573,7 @@ export function useGameController(
           level: player.level,
           age: computeAgeFromDob(player.dob),
           gender: player.gender === 'custom' ? player.customGender : player.gender,
+          equippedCosmetics: buildPublicCosmeticsFromWallet(services.economy.getWallet()),
         });
         if (!result.ok) {
           return { ok: false, error: result.error };
@@ -513,11 +606,21 @@ export function useGameController(
         }
         attachRoomSubscriptions(result.state.roomId);
         refreshActiveRooms();
-        await services.voice.connect(
-          result.state.roomCode,
-          player.id,
-          result.state.players.map((p) => p.id),
-        );
+        try {
+          await services.voice.connect(
+            result.state.roomCode,
+            player.id,
+            result.state.players.map((p) => p.id),
+          );
+        } catch (voiceErr) {
+          if (mountedRef.current) {
+            setErrorMessage(
+              voiceErr instanceof Error
+                ? `Joined room, but voice failed: ${voiceErr.message}`
+                : 'Joined room, but voice connection failed. Tap mic to retry.',
+            );
+          }
+        }
         return { ok: true };
       } finally {
         if (mountedRef.current) {
@@ -560,6 +663,7 @@ export function useGameController(
       unsubRoomRef.current = null;
       unsubHonorRef.current = null;
       activeRoomIdRef.current = null;
+      void clearActiveMatchSession();
       setRoom(null);
       setPrivateState(null);
       setHonorToast(null);
@@ -571,6 +675,43 @@ export function useGameController(
       refreshActiveRooms();
     },
     [clearAutoStartTimers, clearHonorTimer, clearPhaseTimer, player, refreshActiveRooms],
+  );
+
+  useEffect(() => {
+    leaveRoomRef.current = leaveRoom;
+  }, [leaveRoom]);
+
+  const rejoinActiveRoom = useCallback(
+    async (roomId: string): Promise<boolean> => {
+      if (!player) return false;
+      setIsJoining(true);
+      setErrorMessage(null);
+      try {
+        const fetched = await services.room.fetchRoomForRejoin?.(roomId);
+        if (!fetched || !fetched.players.some((p) => p.id === player.id)) {
+          await clearActiveMatchSession();
+          setErrorMessage('That match is no longer active.');
+          return false;
+        }
+        setRoom(fetched);
+        attachRoomSubscriptions(fetched.roomId);
+        void services.room.sendHeartbeat?.(fetched.roomId, player.id);
+        const priv = services.engine.getPrivateState(fetched.roomId, player.id);
+        if (priv) setPrivateState(priv);
+        await services.voice.connect(
+          fetched.roomCode,
+          player.id,
+          fetched.players.map((p) => p.id),
+        );
+        return true;
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Could not rejoin match.');
+        return false;
+      } finally {
+        if (mountedRef.current) setIsJoining(false);
+      }
+    },
+    [attachRoomSubscriptions, player],
   );
 
   const toggleReadyAndMaybeStart = useCallback(async () => {
@@ -910,6 +1051,7 @@ export function useGameController(
     refreshActiveRooms,
     enterRoom,
     joinByCode,
+    rejoinActiveRoom,
     leaveRoom,
     toggleReadyAndMaybeStart,
     voteCategory,

@@ -5,6 +5,13 @@ import {
   ECONOMY_CONFIG,
   SEED_LEADERBOARD,
 } from '@/constants';
+import {
+  applyCosmeticEquip,
+  applyCosmeticUnlock,
+  buildDefaultWalletExtensions,
+  cloneWalletSafely,
+  isCosmeticOwned,
+} from '@/services/economy/cosmeticWalletHelper';
 import type { CoinEconomyService } from '@/services/interfaces';
 import type {
   CoinTransaction,
@@ -40,17 +47,13 @@ export class MockCoinEconomyService implements CoinEconomyService {
       ownedBadgeIds: [DEFAULT_BADGE_ID],
       equippedAvatarId: DEFAULT_AVATAR_ID,
       equippedBadgeId: DEFAULT_BADGE_ID,
+      ...buildDefaultWalletExtensions(),
       transactions: [],
     };
   }
 
   private cloneWallet(): CoinWalletState {
-    return {
-      ...this.wallet,
-      ownedAvatarIds: [...this.wallet.ownedAvatarIds],
-      ownedBadgeIds: [...this.wallet.ownedBadgeIds],
-      transactions: this.wallet.transactions.slice(0, 30).map((t) => ({ ...t })),
-    };
+    return cloneWalletSafely(this.wallet);
   }
 
   private emit(): void {
@@ -65,6 +68,7 @@ export class MockCoinEconomyService implements CoinEconomyService {
     kind: CoinTransaction['kind'],
     amount: number,
     description: string,
+    mutateWallet?: (wallet: CoinWalletState) => CoinWalletState,
   ): EconomyResult {
     if (!Number.isFinite(amount) || amount === 0 || !Number.isInteger(amount)) {
       return {
@@ -103,11 +107,12 @@ export class MockCoinEconomyService implements CoinEconomyService {
       createdAt: Date.now(),
     };
 
-    this.wallet = {
+    const baseWallet: CoinWalletState = {
       ...this.wallet,
       balance: nextBalance,
       transactions: [tx, ...this.wallet.transactions.slice(0, 29)],
     };
+    this.wallet = mutateWallet ? mutateWallet(baseWallet) : baseWallet;
     this.emit();
 
     return { ok: true, data: this.cloneWallet() };
@@ -164,22 +169,17 @@ export class MockCoinEconomyService implements CoinEconomyService {
     const reward = ECONOMY_CONFIG.dailyCheckInReward + (nextStreak > 1 ? ECONOMY_CONFIG.dailyStreakBonus : 0);
     const idempotencyKey = `daily_checkin:${dateKey}`;
 
-    const res = this.recordTransaction(
+    return this.recordTransaction(
       idempotencyKey,
       'daily_checkin',
       reward,
       `Daily check-in (Day ${nextStreak})`,
+      (w) => ({
+        ...w,
+        dailyCheckInClaimedDate: dateKey,
+        dailyStreak: nextStreak,
+      }),
     );
-
-    if (!res.ok) return res;
-
-    this.wallet = {
-      ...this.wallet,
-      dailyCheckInClaimedDate: dateKey,
-      dailyStreak: nextStreak,
-    };
-    this.emit();
-    return { ok: true, data: this.cloneWallet() };
   }
 
   async creditRewardedAd(rewardCoins: number, rewardToken: string): Promise<EconomyResult> {
@@ -298,6 +298,61 @@ export class MockCoinEconomyService implements CoinEconomyService {
     return { ok: true, data: this.cloneWallet() };
   }
 
+  async spendGoldAction(
+    idempotencyKey: string,
+    amount: number,
+    kind: 'social_gift' | 'gallery_dp_fee' | 'rename_card' | 'booster_purchase',
+    description: string,
+    metadata?: { dpUri?: string },
+  ): Promise<EconomyResult> {
+    if (!Number.isInteger(amount) || amount <= 0) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_AMOUNT',
+        errorMessage: 'Gold cost must be a positive whole number.',
+      };
+    }
+    const cleanDpUri =
+      metadata?.dpUri && /^(file|content|https):\/\//i.test(metadata.dpUri.trim())
+        ? metadata.dpUri.trim()
+        : undefined;
+    return this.recordTransaction(
+      idempotencyKey,
+      kind,
+      -amount,
+      description,
+      kind === 'gallery_dp_fee'
+        ? (w) => ({
+            ...w,
+            customDpUnlocked: true,
+            ...(cleanDpUri ? { customDpUri: cleanDpUri } : {}),
+          })
+        : undefined,
+    );
+  }
+
+  async purchaseDoubleXpBooster(idempotencyKey: string): Promise<EconomyResult> {
+    return this.recordTransaction(
+      idempotencyKey,
+      'booster_purchase',
+      -ECONOMY_CONFIG.doubleXpBoosterCost,
+      `2x XP Booster (${ECONOMY_CONFIG.doubleXpBoosterMatches} matches)`,
+      (w) => ({
+        ...w,
+        doubleXpMatchesLeft:
+          (w.doubleXpMatchesLeft ?? 0) + ECONOMY_CONFIG.doubleXpBoosterMatches,
+      }),
+    );
+  }
+
+  async consumeDoubleXpBooster(): Promise<boolean> {
+    const left = this.wallet.doubleXpMatchesLeft ?? 0;
+    if (left <= 0) return false;
+    this.wallet = { ...this.wallet, doubleXpMatchesLeft: left - 1 };
+    this.emit();
+    return true;
+  }
+
   async purchaseCosmetic(itemId: string): Promise<EconomyResult> {
     const item = COSMETIC_CATALOG.find((c) => c.id === itemId);
     if (!item) {
@@ -307,41 +362,20 @@ export class MockCoinEconomyService implements CoinEconomyService {
         errorMessage: 'Cosmetic item does not exist.',
       };
     }
-
-    const ownedList = item.kind === 'avatar' ? this.wallet.ownedAvatarIds : this.wallet.ownedBadgeIds;
-    if (ownedList.includes(item.id)) {
+    if (isCosmeticOwned(this.wallet, item)) {
       return {
         ok: false,
         errorCode: 'ALREADY_OWNED',
         errorMessage: `You already own ${item.name}.`,
       };
     }
-
-    const txResult = this.recordTransaction(
+    return this.recordTransaction(
       `cosmetic:${item.id}`,
       'cosmetic_purchase',
       -item.price,
       `Unlocked ${item.name}`,
+      (w) => applyCosmeticUnlock(w, item),
     );
-
-    if (!txResult.ok) return txResult;
-
-    if (item.kind === 'avatar') {
-      this.wallet = {
-        ...this.wallet,
-        ownedAvatarIds: [...this.wallet.ownedAvatarIds, item.id],
-        equippedAvatarId: item.id,
-      };
-    } else {
-      this.wallet = {
-        ...this.wallet,
-        ownedBadgeIds: [...this.wallet.ownedBadgeIds, item.id],
-        equippedBadgeId: item.id,
-      };
-    }
-
-    this.emit();
-    return { ok: true, data: this.cloneWallet() };
   }
 
   async equipCosmetic(itemId: string): Promise<EconomyResult> {
@@ -353,21 +387,14 @@ export class MockCoinEconomyService implements CoinEconomyService {
         errorMessage: 'Cosmetic item does not exist.',
       };
     }
-
-    const ownedList = item.kind === 'avatar' ? this.wallet.ownedAvatarIds : this.wallet.ownedBadgeIds;
-    if (!ownedList.includes(item.id)) {
+    if (!isCosmeticOwned(this.wallet, item)) {
       return {
         ok: false,
         errorCode: 'NOT_OWNED',
         errorMessage: `Unlock ${item.name} before equipping it.`,
       };
     }
-
-    this.wallet = {
-      ...this.wallet,
-      equippedAvatarId: item.kind === 'avatar' ? item.id : this.wallet.equippedAvatarId,
-      equippedBadgeId: item.kind === 'badge' ? item.id : this.wallet.equippedBadgeId,
-    };
+    this.wallet = applyCosmeticEquip(this.wallet, item);
     this.emit();
     return { ok: true, data: this.cloneWallet() };
   }

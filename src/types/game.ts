@@ -1,3 +1,4 @@
+import type { PublicCosmeticShowcase } from '@/domain/publicCosmetics';
 import type { RankTier } from './auth';
 
 /**
@@ -49,6 +50,7 @@ export interface RoomPlayer {
   level: number;
   age?: number | null;
   gender?: string | null;
+  equippedCosmetics?: PublicCosmeticShowcase;
   seatIndex: number; // 0..5 (0..2 left column, 3..5 right column)
   isHost: boolean;
   isReady: boolean;
@@ -58,6 +60,7 @@ export interface RoomPlayer {
   hasVotedCategory: boolean;
   hasVotedPlayer: boolean;
   isBot: boolean;
+  lastSeenAt?: number;
 }
 
 /**
@@ -176,6 +179,7 @@ export interface HonorAnnouncement {
   id: string;
   playerName: string;
   rank: RankTier;
+  entryEffectId?: string;
   timestamp: number;
 }
 
@@ -198,5 +202,6 @@ export interface CreateRoomInput {
     level?: number;
     age?: number | null;
     gender?: string | null;
+    equippedCosmetics?: PublicCosmeticShowcase;
   };
 }

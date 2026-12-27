@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   BackHandler,
   Modal,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,16 +15,26 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { TurnReactionOverlay } from '@/components/ui';
+import { resolveNameStyleColor, resolveTitleTag } from '@/domain/cosmeticStyles';
+import { sanitizePublicCosmetics } from '@/domain/publicCosmetics';
 import { Tricksters3DScene, type TrickstersCameraPreset } from '@/components/tricksters/Tricksters3DScene';
 import { TrickstersCardView } from '@/components/tricksters/TrickstersCardView';
 import { TrickstersDynamiteCard } from '@/components/tricksters/TrickstersDynamiteCard';
+import { TrickstersGiftBar } from '@/components/tricksters/TrickstersGiftBar';
 import { TrickstersLeaveModal } from '@/components/tricksters/TrickstersLeaveModal';
 import { TrickstersRulesModal } from '@/components/tricksters/TrickstersRulesModal';
 import { TrickstersSettingsDrawer } from '@/components/tricksters/TrickstersSettingsDrawer';
 import { TrickstersShopDrawer } from '@/components/tricksters/TrickstersShopDrawer';
 import { TrickstersTableReactions } from '@/components/tricksters/TrickstersTableReactions';
+import {
+  ZERO_LOOK_ANGLES,
+  applyCameraDragDelta,
+  type CameraLookAngles,
+} from '@/domain/trickstersCamera';
 import { TRICKSTERS_CONSTANTS, TRICKSTERS_HATS } from '@/domain/trickstersCafe';
 import { useTrickstersCafe } from '@/hooks/useTrickstersCafe';
+import { services } from '@/services/ServiceContainer';
 import { trickstersAudio } from '@/services/tricksters/trickstersAudio';
 import { triggerTrickstersHaptic } from '@/services/tricksters/trickstersHaptics';
 import {
@@ -37,6 +48,8 @@ interface TrickstersCafeScreenProps {
   player: PlayerProfile;
   coinBalance: number;
   equippedAvatarId: string;
+  rejoinRoomId?: string | null;
+  onRejoinHandled?: () => void;
   onExitToHome: () => void;
   onOpenEarnCoins: () => void;
 }
@@ -61,10 +74,13 @@ export function TrickstersCafeScreen({
   player,
   coinBalance,
   equippedAvatarId,
+  rejoinRoomId = null,
+  onRejoinHandled,
   onExitToHome,
   onOpenEarnCoins,
 }: TrickstersCafeScreenProps) {
   const tc = useTrickstersCafe(player, equippedAvatarId);
+  const [isLoadingIntro, setIsLoadingIntro] = useState(true);
   const [subView, setSubView] = useState<'lounge' | 'mode_select'>('lounge');
   const [rulesVisible, setRulesVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
@@ -75,10 +91,60 @@ export function TrickstersCafeScreen({
   const [partyCodeInput, setPartyCodeInput] = useState('');
   const [bulletInput, setBulletInput] = useState('');
   const [secondsLeft, setSecondsLeft] = useState<number>(TRICKSTERS_CONSTANTS.turnDurationSeconds);
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const [speakerOn, setSpeakerOn] = useState(true);
 
+  const lookAnglesRef = useRef<CameraLookAngles>({ ...ZERO_LOOK_ANGLES });
+  const cameraPresetRef = useRef<TrickstersCameraPreset>('loading');
   const flashAnim = useRef(new Animated.Value(0)).current;
+  const loadProgressAnim = useRef(new Animated.Value(0)).current;
+  const turnPulseAnim = useRef(new Animated.Value(1)).current;
   const lastExplodedStampRef = useRef<number | null>(null);
   const lastTickSecRef = useRef<number | null>(null);
+
+  // Brief atmospheric loading splash ("Getting game resources...") matching u_load.jpg
+  useEffect(() => {
+    let active = true;
+    const anim = Animated.timing(loadProgressAnim, {
+      toValue: 1,
+      duration: 900,
+      useNativeDriver: false,
+    });
+    anim.start(({ finished }) => {
+      if (active && finished) setIsLoadingIntro(false);
+    });
+    return () => {
+      active = false;
+      anim.stop();
+    };
+  }, [loadProgressAnim]);
+
+  const prevLookDragRef = useRef({ dx: 0, dy: 0 });
+  // Smooth incremental drag-to-look-around camera PanResponder over the 3D viewport (zero jumpiness)
+  const lookPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 6 || Math.abs(g.dy) > 6,
+        onPanResponderGrant: () => {
+          prevLookDragRef.current = { dx: 0, dy: 0 };
+        },
+        onPanResponderMove: (_, g) => {
+          const ddx = g.dx - prevLookDragRef.current.dx;
+          const ddy = g.dy - prevLookDragRef.current.dy;
+          prevLookDragRef.current = { dx: g.dx, dy: g.dy };
+          lookAnglesRef.current = applyCameraDragDelta(
+            lookAnglesRef.current,
+            ddx * 0.42,
+            ddy * 0.34,
+            cameraPresetRef.current,
+          );
+        },
+        onPanResponderRelease: () => {
+          prevLookDragRef.current = { dx: 0, dy: 0 };
+        },
+      }),
+    [],
+  );
 
   // Switch smoothly into LANDSCAPE on mount and back to PORTRAIT when leaving Tricksters Cafe
   useEffect(() => {
@@ -88,11 +154,38 @@ export function TrickstersCafeScreen({
     };
   }, []);
 
+  // Rejoin an active match straight into the live table when opened from RejoinMatchModal
+  const rejoinedRef = useRef<string | null>(null);
+  const rejoinTableFn = tc.rejoinTable;
+  useEffect(() => {
+    if (!rejoinRoomId || rejoinedRef.current === rejoinRoomId) return;
+    rejoinedRef.current = rejoinRoomId;
+    setIsLoadingIntro(false);
+    void rejoinTableFn(rejoinRoomId).finally(() => {
+      onRejoinHandled?.();
+    });
+  }, [onRejoinHandled, rejoinRoomId, rejoinTableFn]);
+
   const mySeat = tc.room?.players.find((p) => p.id === player.id) ?? null;
   const isSpectating = Boolean(
     tc.room && tc.room.phase !== 'MATCHMAKING' && (mySeat?.isEliminated || mySeat?.isSpectating),
   );
   const isMyTurn = Boolean(tc.room && tc.room.activeTurnPlayerId === player.id);
+
+  useEffect(() => {
+    if (!isMyTurn || tc.room?.phase !== 'TURN_ACTIVE') {
+      turnPulseAnim.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(turnPulseAnim, { toValue: 0.55, duration: 550, useNativeDriver: true }),
+        Animated.timing(turnPulseAnim, { toValue: 1, duration: 550, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isMyTurn, tc.room?.phase, turnPulseAnim]);
   const canQuestion = Boolean(
     tc.room &&
       tc.room.phase === 'TURN_ACTIVE' &&
@@ -107,15 +200,18 @@ export function TrickstersCafeScreen({
   const equippedHat =
     TRICKSTERS_HATS.find((h) => h.id === tc.prefs.hatId) ?? TRICKSTERS_HATS[0];
 
-  const cameraPreset: TrickstersCameraPreset = !tc.room
-    ? 'lounge'
-    : tc.room.phase === 'MATCHMAKING'
-      ? 'matchmaking'
-      : tc.room.phase === 'PENALTY_FUSE'
-        ? 'penalty'
-        : isSpectating
-          ? 'spectator'
-          : 'pov';
+  const cameraPreset: TrickstersCameraPreset = isLoadingIntro
+    ? 'loading'
+    : !tc.room
+      ? 'lounge'
+      : tc.room.phase === 'MATCHMAKING'
+        ? 'matchmaking'
+        : tc.room.phase === 'PENALTY_FUSE'
+          ? 'penalty'
+          : isSpectating
+            ? 'spectator'
+            : 'pov';
+  cameraPresetRef.current = cameraPreset;
 
   // Turn timer tick + subtle woodblock audio warning when <= 5s left
   useEffect(() => {
@@ -217,10 +313,46 @@ export function TrickstersCafeScreen({
     }
     const remaining = Math.max(0, 3 - seat.fusesCut);
     const active = tc.room?.phase === 'TURN_ACTIVE' && tc.room.activeTurnPlayerId === seat.id;
+    const genderSymbol =
+      seat.gender === 'male' ? '♂' : seat.gender === 'female' ? '♀' : '';
+    const seatCos = sanitizePublicCosmetics(seat.equippedCosmetics);
+    const seatNameColor = seatCos.equippedNameStyleId
+      ? resolveNameStyleColor(seatCos.equippedNameStyleId)
+      : '#FFFFFF';
+    const seatTitle = resolveTitleTag(seatCos.equippedTitleId);
     return (
       <View style={[styles.playerChip, active && styles.playerChipActive, seat.isEliminated && styles.playerChipOut]}>
         {seat.isOwner ? <Text style={styles.ownerMini}>Owner</Text> : null}
-        <Text style={styles.playerChipName} numberOfLines={1}>{seat.displayName}</Text>
+        {seatTitle ? (
+          <View
+            style={{
+              backgroundColor: seatTitle.bg,
+              borderRadius: 4,
+              paddingHorizontal: 3,
+              paddingVertical: 0.5,
+            }}
+          >
+            <Text style={{ color: seatTitle.fg, fontSize: 7, fontWeight: '900' }}>
+              {seatTitle.text}
+            </Text>
+          </View>
+        ) : null}
+        {genderSymbol ? (
+          <Text style={[styles.genderGlyph, seat.gender === 'female' && { color: '#F9A8D4' }]}>
+            {genderSymbol}
+          </Text>
+        ) : null}
+        <Text
+          style={[styles.playerChipName, { color: seatNameColor }]}
+          numberOfLines={1}
+        >
+          {seat.displayName}
+        </Text>
+        {tc.activeTurnReaction?.targetId === seat.id ? (
+          <Text style={{ fontSize: 12 }}>
+            {tc.activeTurnReaction.kind === 'egg' ? '🥚' : '🌹'}
+          </Text>
+        ) : null}
         <Text style={[styles.playerChipFuse, seat.isEliminated && { color: '#FCA5A5' }]}>
           {seat.isEliminated ? 'OUT' : `${remaining}/3`}
         </Text>
@@ -229,17 +361,22 @@ export function TrickstersCafeScreen({
   };
 
   return (
-    <View style={styles.root}>
-      {/* REAL 3D WebGL Scene (Three.js + expo-gl) with safe fallback artwork */}
+    <View style={styles.root} {...lookPanResponder.panHandlers}>
+      {/* REAL 3D WebGL Scene (Three.js + expo-gl) with interactive drag-to-look-around */}
       <Tricksters3DScene
         cameraPreset={cameraPreset}
+        lookAnglesRef={lookAnglesRef}
         seats={tc.room?.players ?? []}
+        localPlayerId={player.id}
         activeTurnPlayerId={tc.room?.activeTurnPlayerId ?? null}
+        themeCard={tc.room?.themeCard ?? null}
         localHatId={tc.prefs.hatId}
         questionEffectId={tc.prefs.questionEffectId}
         leadingEffectId={tc.prefs.leadingEffectId}
         questionBurstKey={tc.questionBurstKey}
+        playTossBurstKey={tc.playTossBurstKey}
         showDynamite={Boolean(tc.room && (tc.room.phase === 'PENALTY_FUSE' || tc.room.phase === 'ROUND_END'))}
+        dynamiteTargetPlayerId={tc.room?.fuseState?.targetPlayerId ?? null}
         dynamiteExploded={Boolean(tc.room?.fuseState?.exploded)}
         dynamiteCutWires={
           tc.room?.fuseState
@@ -253,6 +390,26 @@ export function TrickstersCafeScreen({
         }
         playedCardCount={tc.room?.lastPlay?.count ?? 0}
       />
+
+      {isLoadingIntro ? (
+        <View style={styles.loadingOverlay}>
+          <Text style={styles.loadingBrand}>Jokoo • Tricksters Cafe</Text>
+          <Text style={styles.loadingSub}>Getting game resources...</Text>
+          <View style={styles.loadingTrack}>
+            <Animated.View
+              style={[
+                styles.loadingFill,
+                {
+                  width: loadProgressAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: ['12%', '100%'],
+                  }),
+                },
+              ]}
+            />
+          </View>
+        </View>
+      ) : null}
 
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
         {/* TOP HUD BAR (Landscape Left/Center/Right layout matching recording!) */}
@@ -309,12 +466,17 @@ export function TrickstersCafeScreen({
           {/* Center Countdown Timer / Mode Title */}
           <View style={styles.topCenter}>
             {tc.room?.phase === 'TURN_ACTIVE' ? (
-              <View style={styles.timerPill}>
-                <Ionicons name="time-outline" size={14} color={secondsLeft <= 5 ? '#FCA5A5' : '#FFFFFF'} />
+              <Animated.View
+                style={[
+                  styles.timerPill,
+                  isMyTurn && { borderColor: '#FDE047', opacity: turnPulseAnim },
+                ]}
+              >
+                <Ionicons name="time-outline" size={14} color={secondsLeft <= 5 ? '#FCA5A5' : isMyTurn ? '#FDE047' : '#FFFFFF'} />
                 <Text style={[styles.timerTxt, secondsLeft <= 5 && { color: '#FCA5A5' }]}>
-                  {secondsLeft}s
+                  {isMyTurn ? `YOUR TURN • ${secondsLeft}s` : `${secondsLeft}s`}
                 </Text>
-              </View>
+              </Animated.View>
             ) : tc.room?.phase === 'MATCHMAKING' ? (
               <Text style={styles.modeBannerTxt}>
                 {tc.room.mode === 'gold' ? 'Gold Mode' : 'Free Mode (Standard)'} Matching • {tc.room.roomCode}
@@ -352,6 +514,48 @@ export function TrickstersCafeScreen({
               accessibilityLabel="Rules"
             >
               <Ionicons name="help" size={18} color="#FFFFFF" />
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                clickButton();
+                lookAnglesRef.current = { ...ZERO_LOOK_ANGLES };
+              }}
+              style={styles.hudCircle}
+              accessibilityLabel="Reset 3D camera view"
+            >
+              <Ionicons name="compass-outline" size={18} color="#38BDF8" />
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                clickButton();
+                const nextMuted = !voiceMuted;
+                setVoiceMuted(nextMuted);
+                void services.voice.setMicEnabled(!nextMuted);
+              }}
+              style={styles.hudCircle}
+              accessibilityLabel={voiceMuted ? 'Unmute microphone' : 'Mute microphone'}
+            >
+              <Ionicons
+                name={voiceMuted ? 'mic-off' : 'mic'}
+                size={17}
+                color={voiceMuted ? '#FCA5A5' : '#4ADE80'}
+              />
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                clickButton();
+                const nextSpeaker = !speakerOn;
+                setSpeakerOn(nextSpeaker);
+                void services.voice.setSpeakerEnabled(nextSpeaker);
+              }}
+              style={styles.hudCircle}
+              accessibilityLabel={speakerOn ? 'Mute room audio' : 'Unmute room audio'}
+            >
+              <Ionicons
+                name={speakerOn ? 'volume-high' : 'volume-mute'}
+                size={17}
+                color={speakerOn ? '#FFFFFF' : '#94A3B8'}
+              />
             </Pressable>
             <Pressable
               onPress={() => {
@@ -511,6 +715,17 @@ export function TrickstersCafeScreen({
                 ) : null}
               </View>
 
+              {/* Right-side compact Gift Bar matching u_reveal.jpg / u_boom.jpg / u_spec.jpg */}
+              <View style={styles.rightGiftAnchor}>
+                <TrickstersGiftBar
+                  opponents={tc.room.players.filter((p) => p.id !== player.id)}
+                  coinBalance={coinBalance}
+                  onSendGift={(target, giftId, cost) => {
+                    void tc.sendTableGift(target, giftId, cost);
+                  }}
+                />
+              </View>
+
               {/* Center Interactive Phase Modal ONLY when needed (Reveal / Dynamite Cut / Round End / Champion) */}
               {tc.room.phase === 'REVEAL' && tc.room.revealResult ? (
                 <View style={styles.centerOverlayPanel}>
@@ -518,6 +733,9 @@ export function TrickstersCafeScreen({
                     {tc.room.revealResult.questionSucceeded
                       ? 'The lie was revealed!'
                       : 'Question failed — Honest play!'}
+                  </Text>
+                  <Text style={styles.revealPenaltySub}>
+                    {tc.room.revealResult.penalizedPlayerName} must accept the 3-wire fuse penalty
                   </Text>
                   <View style={styles.revealCardsRow}>
                     {tc.room.revealResult.revealedCards.map((c) => (
@@ -803,6 +1021,7 @@ export function TrickstersCafeScreen({
         pointerEvents="none"
         style={[styles.boomFlashOverlay, { opacity: flashAnim }]}
       />
+      <TurnReactionOverlay activeEvent={tc.activeTurnReaction} />
     </View>
   );
 }
@@ -1042,7 +1261,31 @@ const styles = StyleSheet.create({
   playerChipOut: { opacity: 0.55 },
   ownerMini: { color: '#431407', backgroundColor: '#FB923C', fontSize: 9, fontWeight: '900', paddingHorizontal: 4, borderRadius: 4 },
   playerChipName: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800', maxWidth: 96 },
+  genderGlyph: { color: '#7DD3FC', fontSize: 11, fontWeight: '900' },
   playerChipFuse: { color: '#86EFAC', fontSize: 11, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  rightGiftAnchor: { position: 'absolute', right: 0, top: 38, zIndex: 4 },
+  loadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(10,20,28,0.68)',
+    zIndex: 25,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  loadingBrand: { color: '#FDE047', fontSize: 24, fontWeight: '900', letterSpacing: 0.8 },
+  loadingSub: { color: '#E2E8F0', fontSize: 13.5, fontWeight: '700' },
+  loadingTrack: {
+    width: 240,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    overflow: 'hidden',
+  },
+  loadingFill: {
+    height: '100%',
+    borderRadius: 4,
+    backgroundColor: '#22D3EE',
+  },
   emptyChip: {
     borderWidth: 1,
     borderStyle: 'dashed',
@@ -1086,6 +1329,7 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   panelTitle: { color: '#FFFBEB', fontSize: 15, fontWeight: '900', textAlign: 'center' },
+  revealPenaltySub: { color: '#FCA5A5', fontSize: 11.5, fontWeight: '800', textAlign: 'center' },
   revealCardsRow: { flexDirection: 'row', gap: 10 },
   tipBanner: {
     alignSelf: 'center',

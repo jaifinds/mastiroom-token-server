@@ -157,6 +157,7 @@ export class FirebaseHangoutVoiceRoomService implements HangoutVoiceRoomService 
           level: input.host.level,
           age: input.host.age ?? null,
           gender: input.host.gender ?? null,
+          ...(input.host.equippedCosmetics ? { equippedCosmetics: input.host.equippedCosmetics } : {}),
           seatIndex: 0,
           isHost: true,
           isMuted: false,
@@ -220,6 +221,9 @@ export class FirebaseHangoutVoiceRoomService implements HangoutVoiceRoomService 
       level: participant.level,
       age: participant.age ?? null,
       gender: participant.gender ?? null,
+      ...(participant.equippedCosmetics
+        ? { equippedCosmetics: participant.equippedCosmetics }
+        : {}),
       seatIndex: nextSeat,
       isHost: false,
       isMuted: false,

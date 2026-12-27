@@ -3,17 +3,30 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AvatarBadge, RankChip } from '@/components/ui';
+import { resolveNameStyleColor, resolveTitleTag } from '@/domain/cosmeticStyles';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
 import type { LeaderboardEntry } from '@/types';
 
 interface RankingModalProps {
   visible: boolean;
   entries: LeaderboardEntry[];
+  equippedFrameId?: string;
+  equippedNameStyleId?: string;
+  equippedTitleId?: string;
   onClose: () => void;
 }
 
-export function RankingModal({ visible, entries, onClose }: RankingModalProps) {
+export function RankingModal({
+  visible,
+  entries,
+  equippedFrameId,
+  equippedNameStyleId,
+  equippedTitleId,
+  onClose,
+}: RankingModalProps) {
   const insets = useSafeAreaInsets();
+  const meNameColor = equippedNameStyleId ? resolveNameStyleColor(equippedNameStyleId) : null;
+  const meTitle = resolveTitleTag(equippedTitleId);
   return (
     <Modal visible={visible} transparent animationType="slide" statusBarTranslucent>
       <View style={styles.backdrop}>
@@ -40,30 +53,77 @@ export function RankingModal({ visible, entries, onClose }: RankingModalProps) {
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.list}>
-            {entries.map((entry, idx) => (
-              <View
-                key={entry.playerId}
-                style={[styles.row, entry.isCurrentUser && styles.rowCurrent]}
-              >
-                <View style={[styles.posBadge, idx === 0 && styles.posGold]}>
-                  <Text style={[Typography.caption, styles.posText]}>#{idx + 1}</Text>
+            {entries.map((entry, idx) => {
+              const rowFrameId = entry.isCurrentUser
+                ? equippedFrameId ?? entry.equippedCosmetics?.equippedFrameId
+                : entry.equippedCosmetics?.equippedFrameId;
+              const rowNameColor = entry.isCurrentUser
+                ? meNameColor ??
+                  (entry.equippedCosmetics?.equippedNameStyleId
+                    ? resolveNameStyleColor(entry.equippedCosmetics.equippedNameStyleId)
+                    : null)
+                : entry.equippedCosmetics?.equippedNameStyleId
+                  ? resolveNameStyleColor(entry.equippedCosmetics.equippedNameStyleId)
+                  : null;
+              const rowTitle = entry.isCurrentUser
+                ? meTitle ?? resolveTitleTag(entry.equippedCosmetics?.equippedTitleId)
+                : resolveTitleTag(entry.equippedCosmetics?.equippedTitleId);
+              return (
+                <View
+                  key={entry.playerId}
+                  style={[styles.row, entry.isCurrentUser && styles.rowCurrent]}
+                >
+                  <View style={[styles.posBadge, idx === 0 && styles.posGold]}>
+                    <Text style={[Typography.caption, styles.posText]}>#{idx + 1}</Text>
+                  </View>
+                  <AvatarBadge
+                    avatarId={entry.equippedCosmetics?.equippedAvatarStyleId ?? entry.avatarId}
+                    frameId={rowFrameId}
+                    size={38}
+                    showBadge={false}
+                  />
+                  <View style={styles.info}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                      <Text
+                        style={[
+                          Typography.bodyBold,
+                          styles.name,
+                          rowNameColor && rowNameColor !== '#FFFFFF'
+                            ? { color: rowNameColor === '#FDE047' ? '#B45309' : rowNameColor }
+                            : undefined,
+                          { flexShrink: 1 },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {entry.displayName}
+                        {entry.isCurrentUser ? ' (You)' : ''}
+                      </Text>
+                      {rowTitle ? (
+                        <View
+                          style={{
+                            backgroundColor: rowTitle.bg,
+                            borderRadius: 5,
+                            paddingHorizontal: 5,
+                            paddingVertical: 1,
+                          }}
+                        >
+                          <Text style={{ color: rowTitle.fg, fontSize: 8.5, fontWeight: '900' }}>
+                            {rowTitle.text}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <RankChip rank={entry.rank} compact />
+                  </View>
+                  <View style={styles.pointsWrap}>
+                    <Text style={[Typography.bodyBold, styles.points]}>
+                      {entry.rankPoints.toLocaleString()}
+                    </Text>
+                    <Text style={[Typography.micro, styles.wins]}>{entry.wins} wins</Text>
+                  </View>
                 </View>
-                <AvatarBadge avatarId={entry.avatarId} size={38} showBadge={false} />
-                <View style={styles.info}>
-                  <Text style={[Typography.bodyBold, styles.name]} numberOfLines={1}>
-                    {entry.displayName}
-                    {entry.isCurrentUser ? ' (You)' : ''}
-                  </Text>
-                  <RankChip rank={entry.rank} compact />
-                </View>
-                <View style={styles.pointsWrap}>
-                  <Text style={[Typography.bodyBold, styles.points]}>
-                    {entry.rankPoints.toLocaleString()}
-                  </Text>
-                  <Text style={[Typography.micro, styles.wins]}>{entry.wins} wins</Text>
-                </View>
-              </View>
-            ))}
+              );
+            })}
           </ScrollView>
         </View>
       </View>

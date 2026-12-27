@@ -60,3 +60,24 @@ export const SPY_QUEUE_OPTIONS: ReadonlyArray<{
     subtitle: 'Competitive • 10 Coins entry • Win 2x + RP',
   },
 ] as const;
+
+export const HIDE_AND_SEEK_HUB_ENTRY = {
+  id: 'hide_and_seek' as const,
+  title: 'Hide and Seek',
+  subtitle: '3D Hospital Prop Hunt • 3–8 players',
+  badge: '3D LANDSCAPE',
+} as const;
+
+export const GUESS_DRAWING_HUB_ENTRY = {
+  id: 'guess_drawing' as const,
+  title: 'Guess My Drawing',
+  subtitle: 'Draw & Guess • 2–6 players • Chat',
+  badge: 'PORTRAIT • NO MIC',
+} as const;
+
+export const ALL_HUB_GAMES = [
+  HOME_MAIN_GAMES[0],
+  HIDE_AND_SEEK_HUB_ENTRY,
+  GUESS_DRAWING_HUB_ENTRY,
+  HOME_MAIN_GAMES[1],
+] as const;

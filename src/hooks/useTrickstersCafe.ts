@@ -1,14 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import {
+  HEARTBEAT_INTERVAL_MS,
+  resolveBackgroundPresenceAction,
+} from '@/domain/matchPresence';
+import {
+  TURN_REACTION_TTL_MS,
+  createTurnReactionEvent,
+  type TurnReactionEvent,
+} from '@/domain/turnReactions';
+import { buildPublicCosmeticsFromWallet } from '@/domain/publicCosmetics';
 import { TRICKSTERS_CONSTANTS, getTrickstersSfxCue } from '@/domain/trickstersCafe';
 import { DEFAULT_TRICKSTERS_PREFS } from '@/services/firebase/FirebaseTrickstersCafeService';
 import type { TrickstersCafeService } from '@/services/interfaces/TrickstersCafeService';
 import { services } from '@/services/ServiceContainer';
+import {
+  clearActiveMatchSession,
+  saveActiveMatchSession,
+} from '@/services/storage/sessionStorage';
 import { trickstersAudio } from '@/services/tricksters/trickstersAudio';
 import { triggerTrickstersHaptic } from '@/services/tricksters/trickstersHaptics';
 import type { PlayerProfile } from '@/types';
 import type {
   TrickstersCard,
   TrickstersMode,
+  TrickstersPlayerSeat,
   TrickstersPreferences,
   TrickstersRoomState,
 } from '@/types/tricksters';
@@ -32,9 +48,18 @@ export function useTrickstersCafe(
   const [prefs, setPrefs] = useState<TrickstersPreferences>(DEFAULT_TRICKSTERS_PREFS);
   const [isBusy, setIsBusy] = useState(false);
   const [questionBurstKey, setQuestionBurstKey] = useState(0);
+  const [playTossBurstKey, setPlayTossBurstKey] = useState(0);
   const [lastSfxLabel, setLastSfxLabel] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [activeTurnReaction, setActiveTurnReaction] = useState<TurnReactionEvent | null>(null);
   const unsubRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!activeTurnReaction) return;
+    const waitMs = Math.max(0, activeTurnReaction.expiresAtMs - Date.now());
+    const t = setTimeout(() => setActiveTurnReaction(null), waitMs + 20);
+    return () => clearTimeout(t);
+  }, [activeTurnReaction]);
 
   useEffect(() => {
     void trickstersAudio.init(prefs.musicVolume, prefs.sfxVolume);
@@ -86,7 +111,15 @@ export function useTrickstersCafe(
       if (svc) {
         unsubRef.current = svc.subscribeRoom(initial.roomId, (next) => {
           setRoom(next);
-          if (next && next.phase !== 'MATCHMAKING') {
+          if (!next) {
+            setMyHand([]);
+            setSelectedCardIds([]);
+            setIsCheckingHand(false);
+            setErrorMessage('This table was closed.');
+            void clearActiveMatchSession();
+            return;
+          }
+          if (next.phase !== 'MATCHMAKING') {
             void refreshHand(next.roomId);
           }
         });
@@ -148,7 +181,9 @@ export function useTrickstersCafe(
             dpUri: player.dpUri,
             rank: player.rank,
             level: player.level,
+            gender: player.gender === 'custom' ? player.customGender : player.gender,
             hatId: prefs.hatId,
+            equippedCosmetics: buildPublicCosmeticsFromWallet(services.economy.getWallet()),
           },
           isPrivateOverride ?? noStrangers,
         );
@@ -183,7 +218,9 @@ export function useTrickstersCafe(
           dpUri: player.dpUri,
           rank: player.rank,
           level: player.level,
+          gender: player.gender === 'custom' ? player.customGender : player.gender,
           hatId: prefs.hatId,
+          equippedCosmetics: buildPublicCosmeticsFromWallet(services.economy.getWallet()),
         });
         if (!res.ok) {
           setErrorMessage(res.error);
@@ -204,17 +241,121 @@ export function useTrickstersCafe(
     if (svc && room && player) {
       await svc.leaveRoom(room.roomId, player.id);
     }
+    void clearActiveMatchSession();
     setRoom(null);
     setMyHand([]);
     setSelectedCardIds([]);
     setIsCheckingHand(false);
   }, [player, room, svc]);
 
+  const rejoinTable = useCallback(
+    async (roomId: string): Promise<boolean> => {
+      if (!svc || !player) return false;
+      setIsBusy(true);
+      setErrorMessage(null);
+      try {
+        const fetched = await svc.fetchRoomForRejoin?.(roomId);
+        if (!fetched || !fetched.players.some((p) => p.id === player.id)) {
+          await clearActiveMatchSession();
+          setErrorMessage('That match is no longer active.');
+          return false;
+        }
+        attachRoom(fetched);
+        await svc.sendHeartbeat?.(fetched.roomId, player.id);
+        return true;
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Unable to rejoin table.');
+        return false;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [attachRoom, player, svc],
+  );
+
+  const leaveTableRef = useRef<(() => Promise<void>) | null>(null);
+  const phaseRef = useRef<TrickstersRoomState['phase'] | null>(null);
+  useEffect(() => {
+    leaveTableRef.current = leaveTable;
+  }, [leaveTable]);
+  useEffect(() => {
+    phaseRef.current = room?.phase ?? null;
+  }, [room?.phase]);
+
+  // Persist active match session for Rejoin Popup; clear in MATCHMAKING/GAME_OVER
+  const roomIdForPresence = room?.roomId ?? null;
+  const roomCodeForPresence = room?.roomCode ?? null;
+  const roomPhaseForPresence = room?.phase ?? null;
+  const playerIdForPresence = player?.id ?? null;
+
+  useEffect(() => {
+    if (!roomIdForPresence || !roomCodeForPresence || !roomPhaseForPresence || !playerIdForPresence) {
+      return;
+    }
+    const action = resolveBackgroundPresenceAction('tricksters', roomPhaseForPresence);
+    if (action === 'keep_and_rejoin') {
+      void saveActiveMatchSession({
+        game: 'tricksters',
+        roomId: roomIdForPresence,
+        roomCode: roomCodeForPresence,
+        playerId: playerIdForPresence,
+        phase: roomPhaseForPresence,
+        savedAt: Date.now(),
+      });
+    } else {
+      void clearActiveMatchSession();
+    }
+  }, [playerIdForPresence, roomCodeForPresence, roomIdForPresence, roomPhaseForPresence]);
+
+  // Affordable 10s heartbeat (keyed on roomId/playerId, never on full `room` snapshot!)
+  // + immediate auto-kick on background in MATCHMAKING/GAME_OVER
+  useEffect(() => {
+    if (!roomIdForPresence || !playerIdForPresence || !svc) return;
+
+    void svc.sendHeartbeat?.(roomIdForPresence, playerIdForPresence);
+    const hb = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        void svc.sendHeartbeat?.(roomIdForPresence, playerIdForPresence);
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      const currentPhase = phaseRef.current;
+      if (nextState === 'background') {
+        trickstersAudio.setPausedForBackground(true);
+        if (currentPhase && resolveBackgroundPresenceAction('tricksters', currentPhase) === 'auto_kick') {
+          void leaveTableRef.current?.();
+        }
+      } else if (nextState === 'active') {
+        trickstersAudio.setPausedForBackground(false);
+        void svc.sendHeartbeat?.(roomIdForPresence, playerIdForPresence);
+        void refreshHand(roomIdForPresence);
+      }
+    });
+
+    return () => {
+      clearInterval(hb);
+      appSub.remove();
+    };
+  }, [playerIdForPresence, refreshHand, roomIdForPresence, svc]);
+
   const startTableNow = useCallback(async () => {
     if (!svc || !room || !player) return;
     setIsBusy(true);
     setErrorMessage(null);
     try {
+      if (room.mode === 'gold' && room.entryFee > 0) {
+        const entryDebit = await services.economy.deductRankedEntryFee(
+          `tc_entry:${room.roomId}:r${room.roundNumber}`,
+          room.entryFee,
+        );
+        if (!entryDebit.ok && entryDebit.errorCode !== 'DUPLICATE_REQUEST') {
+          setErrorMessage(
+            entryDebit.errorMessage ?? `Need ${room.entryFee} Gold to start a Gold table.`,
+          );
+          return;
+        }
+      }
       const next = await svc.startRound(room.roomId, player.id);
       setRoom(next);
       await refreshHand(next.roomId);
@@ -243,6 +384,7 @@ export function useTrickstersCafe(
       const next = await svc.playCards(room.roomId, player.id, selectedCardIds);
       setRoom(next);
       setSelectedCardIds([]);
+      setPlayTossBurstKey((k) => k + 1);
       await refreshHand(next.roomId);
       const cue = getTrickstersSfxCue('card_play', prefs.sfxVolume);
       if (cue.shouldPlay) {
@@ -367,6 +509,58 @@ export function useTrickstersCafe(
     [player, room, svc],
   );
 
+  const sendTableGift = useCallback(
+    async (
+      target: TrickstersPlayerSeat,
+      giftId: 'egg' | 'flower' | 'bomb_toast',
+      costCoins: number,
+    ) => {
+      if (!svc || !room || !player) return;
+      const bal = services.economy.getWallet().balance;
+      if (bal < costCoins) {
+        setErrorMessage(`Need ${costCoins} Gold to send this action. Watch an ad to earn Gold!`);
+        return;
+      }
+      if (!services.economy.spendGoldAction) {
+        setErrorMessage('Gold action service unavailable.');
+        return;
+      }
+      const debit = await services.economy.spendGoldAction(
+        `tc_gift:${room.roomId}:${giftId}:${Date.now()}:${player.id}`,
+        costCoins,
+        'social_gift',
+        `${giftId === 'egg' ? 'Egg' : giftId === 'flower' ? 'Rose' : 'Boom'} on ${target.displayName} (-${costCoins} Gold)`,
+      );
+      if (!debit.ok) {
+        setErrorMessage(debit.errorMessage ?? 'Could not send gift right now.');
+        return;
+      }
+      if (giftId === 'egg' || giftId === 'flower') {
+        const rx = createTurnReactionEvent(
+          giftId === 'egg' ? 'egg' : 'rose',
+          { id: player.id, displayName: player.displayName },
+          { id: target.id, displayName: target.displayName },
+        );
+        setActiveTurnReaction({ ...rx, expiresAtMs: Date.now() + TURN_REACTION_TTL_MS });
+      }
+      try {
+        await svc.sendTableGift?.(room.roomId, {
+          senderId: player.id,
+          senderName: player.displayName,
+          targetId: target.id,
+          targetName: target.displayName,
+          giftId,
+          costCoins,
+        });
+        trickstersAudio.playSfx('button');
+        triggerTrickstersHaptic('tap', prefs.vibrationEnabled);
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Gift send failed.');
+      }
+    },
+    [player, prefs.vibrationEnabled, room, svc],
+  );
+
   return {
     room,
     myHand,
@@ -384,6 +578,7 @@ export function useTrickstersCafe(
     clearError: () => setErrorMessage(null),
     startMatching,
     joinByCode,
+    rejoinTable,
     leaveTable,
     startTableNow,
     toggleCardSelection,
@@ -394,7 +589,10 @@ export function useTrickstersCafe(
     dealNextRound,
     matchAgain,
     questionBurstKey,
+    playTossBurstKey,
     lastSfxLabel,
+    activeTurnReaction,
     sendBulletComment,
+    sendTableGift,
   };
 }

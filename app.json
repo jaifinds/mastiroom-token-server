@@ -53,6 +53,12 @@
       "@react-native-google-signin/google-signin",
       "expo-audio",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Jokoo accesses your photos only when you choose a custom profile picture."
+        }
+      ],
+      [
         "expo-screen-orientation",
         {
           "initialOrientation": "PORTRAIT_UP"

@@ -1,7 +1,13 @@
 import React, { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { AvatarBadge, RankChip, XpProgressBar } from '@/components/ui';
+import {
+  resolveNameStyleColor,
+  resolveProfileBannerGradient,
+  resolveTitleTag,
+} from '@/domain/cosmeticStyles';
 import { blockUser, isUserBlocked, submitSafetyReport, unblockUser } from '@/services/firebase';
 import { Colors, Radii, Shadows, Spacing, TouchTarget, Typography } from '@/theme';
 import type { RoomPlayer } from '@/types';
@@ -16,6 +22,11 @@ interface PlayerPreviewModalProps {
   roomCode?: string | null;
   /** Passed ONLY when previewing the local player's own EXP bar */
   localXp?: number;
+  /** Optional equipped showoff cosmetics for prestige preview card */
+  bannerId?: string;
+  frameId?: string;
+  nameStyleId?: string;
+  titleId?: string;
   onClose: () => void;
 }
 
@@ -41,6 +52,10 @@ export function PlayerPreviewModal({
   reportContext = 'profile',
   roomCode = null,
   localXp,
+  bannerId,
+  frameId,
+  nameStyleId,
+  titleId,
   onClose,
 }: PlayerPreviewModalProps) {
   const [reportOpen, setReportOpen] = useState(false);
@@ -52,6 +67,10 @@ export function PlayerPreviewModal({
 
   const isOtherUser = Boolean(viewerUid && viewerUid !== player.id);
   const blocked = blockedVersion >= 0 && isUserBlocked(player.id);
+  const bannerColors = resolveProfileBannerGradient(bannerId);
+  const isDarkBanner = Boolean(bannerId && bannerId !== 'bn-default');
+  const titleTag = resolveTitleTag(titleId);
+  const nameColor = resolveNameStyleColor(nameStyleId);
 
   const handleToggleBlock = async () => {
     if (!viewerUid) return;
@@ -90,26 +109,54 @@ export function PlayerPreviewModal({
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable style={[styles.card, Shadows.hero]} onPress={(e) => e.stopPropagation()}>
-          <Pressable
-            onPress={onClose}
-            accessibilityRole="button"
-            accessibilityLabel="Close player preview"
-            style={styles.closeBtn}
+          <LinearGradient
+            colors={bannerColors}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.bannerHeader}
           >
-            <Ionicons name="close" size={20} color={Colors.textSecondary} />
-          </Pressable>
+            <Pressable
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close player preview"
+              style={[styles.closeBtn, isDarkBanner && styles.closeBtnDark]}
+            >
+              <Ionicons
+                name="close"
+                size={20}
+                color={isDarkBanner ? '#FFFFFF' : Colors.textSecondary}
+              />
+            </Pressable>
 
-          <AvatarBadge
-            avatarId={player.avatarId}
-            dpUri={player.dpUri}
-            badgeId={player.badgeId}
-            size={68}
-            level={player.level}
-          />
+            <AvatarBadge
+              avatarId={player.avatarId}
+              dpUri={player.dpUri}
+              badgeId={player.badgeId}
+              frameId={frameId}
+              size={68}
+              level={player.level}
+            />
 
-          <Text style={[Typography.screenTitle, styles.name]} numberOfLines={1}>
-            {player.displayName}
-          </Text>
+            <View style={styles.nameTitleRow}>
+              <Text
+                style={[
+                  Typography.screenTitle,
+                  styles.name,
+                  isDarkBanner ? { color: nameColor } : undefined,
+                ]}
+                numberOfLines={1}
+              >
+                {player.displayName}
+              </Text>
+              {titleTag ? (
+                <View style={[styles.titlePill, { backgroundColor: titleTag.bg }]}>
+                  <Text style={[styles.titlePillTxt, { color: titleTag.fg }]}>
+                    {titleTag.text}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </LinearGradient>
 
           <View style={styles.badgeRow}>
             <RankChip rank={player.rank} />
@@ -224,10 +271,18 @@ const styles = StyleSheet.create({
     maxWidth: 320,
     backgroundColor: Colors.surface,
     borderRadius: Radii.xl,
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.xl,
+    paddingBottom: Spacing.xl,
+    overflow: 'hidden',
     alignItems: 'center',
     gap: Spacing.sm,
+  },
+  bannerHeader: {
+    width: '100%',
+    paddingTop: Spacing.xl,
+    paddingBottom: Spacing.md,
+    paddingHorizontal: Spacing.xl,
+    alignItems: 'center',
+    gap: 6,
   },
   closeBtn: {
     position: 'absolute',
@@ -240,9 +295,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  closeBtnDark: {
+    backgroundColor: 'rgba(15,23,42,0.45)',
+  },
+  nameTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    maxWidth: '100%',
+  },
+  titlePill: {
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  titlePillTxt: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
   name: {
     color: Colors.textPrimary,
     marginTop: 2,
+    flexShrink: 1,
   },
   badgeRow: {
     flexDirection: 'row',

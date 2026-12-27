@@ -6,3 +6,4 @@ export * from './BannerAdSlot';
 export * from './SurfaceCard';
 export * from './XpProgressBar';
 export * from './BrandEmblem';
+export * from './TurnReactionOverlay';

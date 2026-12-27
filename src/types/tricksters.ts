@@ -1,3 +1,4 @@
+import type { PublicCosmeticShowcase } from '@/domain/publicCosmetics';
 import type { RankTier } from './auth';
 
 export type TrickstersCardKind = 'sun' | 'moon' | 'star' | 'magician';
@@ -39,7 +40,9 @@ export interface TrickstersPlayerSeat {
   dpUri?: string | null;
   rank: RankTier;
   level: number;
+  gender?: string | null;
   hatId: TrickstersHatId;
+  equippedCosmetics?: PublicCosmeticShowcase;
   seatIndex: number; // 0..3
   isOwner: boolean;
   isConnected: boolean;
@@ -47,6 +50,7 @@ export interface TrickstersPlayerSeat {
   isSpectating: boolean;
   fusesCut: number; // 0..3 (3/3 remaining => 0 cut; 1 real fuse explodes)
   handCount: number;
+  lastSeenAt?: number;
 }
 
 export interface TrickstersPlayedBatch {
@@ -84,6 +88,17 @@ export interface TrickstersFuseState {
   lastCutIndex: number | null;
 }
 
+export interface TrickstersGiftEvent {
+  id: string;
+  senderId: string;
+  senderName: string;
+  targetId: string;
+  targetName: string;
+  giftId: 'egg' | 'flower' | 'bomb_toast';
+  costCoins: number;
+  timestamp: number;
+}
+
 export interface TrickstersBulletComment {
   id: string;
   senderId: string;
@@ -118,6 +133,7 @@ export interface TrickstersRoomState {
   /** Persisted per-player cut wire indices across rounds so cut fuses never reset mid-match */
   cutWiresByPlayerId?: Record<string, number[]>;
   winnerPlayerId: string | null;
+  lastGift?: TrickstersGiftEvent | null;
   bulletComments: TrickstersBulletComment[];
   updatedAt: number;
 }

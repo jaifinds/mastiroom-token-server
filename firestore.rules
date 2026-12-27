@@ -47,6 +47,9 @@ service cloud.firestore {
           && !('email' in request.resource.data)
           && !('phone' in request.resource.data)
           && !('authToken' in request.resource.data)
+          && !('wallet' in request.resource.data)
+          && !('balance' in request.resource.data)
+          && !('processedEconomyKeys' in request.resource.data)
           && request.resource.data.displayName is string
           && request.resource.data.displayName.size() >= 2
           && request.resource.data.displayName.size() <= 16
@@ -219,6 +222,43 @@ service cloud.firestore {
 
       match /engine/{docId} {
         allow read, write: if isSignedIn();
+      }
+    }
+
+    // --- 3D Hide and Seek Multiplayer Rooms (zero fake bots/rooms) ---
+    match /hide_and_seek_rooms/{roomId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.ownerPlayerId == request.auth.uid
+        && request.resource.data.phase == 'lobby'
+        && request.resource.data.maxPlayers <= 8;
+      allow update: if isSignedIn()
+        && request.resource.data.roomCode == resource.data.roomCode
+        && request.resource.data.roomNumber == resource.data.roomNumber;
+      allow delete: if isSignedIn() && resource.data.ownerPlayerId == request.auth.uid;
+    }
+
+    // --- Guess My Drawing (Draw & Guess) Multiplayer Rooms (zero fake bots/rooms) ---
+    match /guess_drawing_rooms/{roomId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.ownerPlayerId == request.auth.uid
+        && request.resource.data.phase == 'lobby'
+        && request.resource.data.maxPlayers <= 6;
+      allow update: if isSignedIn()
+        && request.resource.data.roomCode == resource.data.roomCode
+        && request.resource.data.maxPlayers == resource.data.maxPlayers;
+      allow delete: if isSignedIn() && resource.data.ownerPlayerId == request.auth.uid;
+
+      match /engine/{docId} {
+        allow read, write: if isSignedIn();
+      }
+
+      match /feedback/{feedbackId} {
+        allow create: if isSignedIn()
+          && request.resource.data.playerId == request.auth.uid;
+        allow read: if isAdmin();
+        allow update, delete: if false;
       }
     }
 
